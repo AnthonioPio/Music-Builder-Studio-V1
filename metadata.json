@@ -1,0 +1,6 @@
+{
+  "name": "Cadence Studio",
+  "description": "Web-based music creation studio with multi-layer timeline, instruments, effects, and WAV export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

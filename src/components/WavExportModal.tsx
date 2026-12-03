@@ -1,0 +1,111 @@
+import React from 'react';
+import { SvgClose, SvgDownload, SvgExportWav } from './Icons';
+
+interface WavExportModalProps {
+  isOpen: boolean;
+  progress: number;
+  status: 'idle' | 'rendering' | 'done' | 'error';
+  errorMessage: string | null;
+  downloadUrl: string | null;
+  fileName: string;
+  onClose: () => void;
+}
+
+export const WavExportModal: React.FC<WavExportModalProps> = ({
+  isOpen,
+  progress,
+  status,
+  errorMessage,
+  downloadUrl,
+  fileName,
+  onClose,
+}) => {
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Export WAV Audio"
+    >
+      <div className="w-full max-w-md bg-[#131722] border border-white/[0.12] rounded-2xl shadow-2xl p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <SvgExportWav className="w-5 h-5 text-emerald-400" />
+            <h2 className="text-sm font-semibold text-slate-100">Export WAV Audio</h2>
+          </div>
+          {status !== 'rendering' && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close WAV Export Modal"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.08] cursor-pointer"
+            >
+              <SvgClose className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+
+        {status === 'rendering' && (
+          <div className="space-y-3">
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Rendering studio audio to 16-bit PCM WAV. Playback and live auditioning are paused until rendering completes.
+            </p>
+            <div className="w-full h-2.5 rounded-full bg-[#0B0E14] overflow-hidden border border-white/[0.06]">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-150"
+                style={{ width: `${Math.min(100, Math.max(5, progress))}%` }}
+              />
+            </div>
+            <div className="text-right text-xs font-mono-tabular text-emerald-300">
+              {progress}%
+            </div>
+          </div>
+        )}
+
+        {status === 'done' && downloadUrl && (
+          <div className="space-y-4">
+            <p className="text-xs text-slate-300">
+              Your WAV audio render is ready.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-10 px-4 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] text-xs font-medium text-slate-200 cursor-pointer"
+              >
+                Close
+              </button>
+              <a
+                href={downloadUrl}
+                download={fileName}
+                className="h-10 px-4 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <SvgDownload className="w-4 h-4" />
+                <span>Download WAV</span>
+              </a>
+            </div>
+          </div>
+        )}
+
+        {status === 'error' && (
+          <div className="space-y-3">
+            <div className="p-3 rounded-lg bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300">
+              {errorMessage ?? 'Audio rendering failed.'}
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="h-9 px-4 rounded-lg bg-[#1A202E] text-xs text-slate-200 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

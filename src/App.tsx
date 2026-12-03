@@ -1,0 +1,696 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { audioEngine } from './audio/AudioEngine';
+import { ClearConfirmModal } from './components/ClearConfirmModal';
+import { EffectsModal } from './components/EffectsModal';
+import { InstrumentsModal } from './components/InstrumentsModal';
+import { JsonModal } from './components/JsonModal';
+import { MusicSheetView } from './components/MusicSheetView';
+import { ProjectManagerModal } from './components/ProjectManagerModal';
+import { TimelineView } from './components/TimelineView';
+import { ToneMixerView } from './components/ToneMixerView';
+import { TopToolbar } from './components/TopToolbar';
+import { WavExportModal } from './components/WavExportModal';
+import {
+  LAYER_COLORS,
+  SECTION_COLORS,
+  createDefaultLayer,
+  createInitialProject,
+  getEffectDefinition,
+  getInstrumentDefinition,
+} from './constants/audioCatalog';
+import type {
+  BarFade,
+  EffectId,
+  InstrumentId,
+  IsolationRange,
+  Layer,
+  NoteItem,
+  ProjectData,
+  Section,
+  ViewMode,
+} from './types/music';
+import {
+  getActiveProjectId,
+  loadSavedProjects,
+  makeId,
+  normalizeProject,
+  saveAllProjects,
+} from './utils/projectStorage';
+
+export default function App() {
+  const [projects, setProjects] = useState<ProjectData[]>(() => loadSavedProjects());
+  const [activeProjectId, setActiveProjectId] = useState<string>(() =>
+    getActiveProjectId(loadSavedProjects()),
+  );
+
+  const project = useMemo(
+    () => projects.find((p) => p.id === activeProjectId) ?? projects[0] ?? createInitialProject(),
+    [projects, activeProjectId],
+  );
+
+  const [viewMode, setViewMode] = useState<ViewMode>('timeline');
+  const [activeLayerId, setActiveLayerId] = useState<string>(() => project.layers[0]?.id ?? 'layer_main');
+
+  // Transport state
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [loopEnabled, setLoopEnabled] = useState(false);
+  const [rulerBeat, setRulerBeat] = useState(0);
+  const [playheadBeat, setPlayheadBeat] = useState(0);
+  const prePlayRulerBeatRef = useRef(0);
+
+  // Modals state
+  const [effectsOpen, setEffectsOpen] = useState(false);
+  const [instrumentsOpen, setInstrumentsOpen] = useState(false);
+  const [modalTargetLayerId, setModalTargetLayerId] = useState<string>(activeLayerId);
+  const [jsonOpen, setJsonOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+
+  // WAV export state
+  const [wavModalOpen, setWavModalOpen] = useState(false);
+  const [wavStatus, setWavStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>('idle');
+  const [wavProgress, setWavProgress] = useState(0);
+  const [wavUrl, setWavUrl] = useState<string | null>(null);
+  const [wavError, setWavError] = useState<string | null>(null);
+
+  // Ensure activeLayerId always exists in current project
+  useEffect(() => {
+    if (!project.layers.some((l) => l.id === activeLayerId)) {
+      const firstId = project.layers[0]?.id ?? 'layer_main';
+      setActiveLayerId(firstId);
+      setModalTargetLayerId(firstId);
+    }
+  }, [project.layers, activeLayerId]);
+
+  // Persist projects and live-sync audio engine
+  useEffect(() => {
+    saveAllProjects(projects, activeProjectId);
+    audioEngine.updateLiveProject(project, loopEnabled);
+  }, [projects, activeProjectId, project, loopEnabled]);
+
+  const updateProject = useCallback(
+    (updater: (prev: ProjectData) => ProjectData) => {
+      setProjects((prevList) =>
+        prevList.map((p) =>
+          p.id === project.id ? { ...updater(p), updatedAt: Date.now() } : p,
+        ),
+      );
+    },
+    [project.id],
+  );
+
+  // Transport Handlers
+  const handleTogglePlayStop = useCallback(() => {
+    if (wavStatus === 'rendering') return;
+
+    if (isPlaying) {
+      audioEngine.stopPlayback();
+      setIsPlaying(false);
+      const returnBeat = project.isolation.enabled
+        ? Math.min(project.isolation.pointABeat, project.isolation.pointBBeat)
+        : prePlayRulerBeatRef.current;
+      setRulerBeat(returnBeat);
+      setPlayheadBeat(returnBeat);
+      return;
+    }
+
+    const startBeat = project.isolation.enabled
+      ? Math.min(project.isolation.pointABeat, project.isolation.pointBBeat)
+      : rulerBeat;
+    prePlayRulerBeatRef.current = startBeat;
+    setPlayheadBeat(startBeat);
+    setIsPlaying(true);
+
+    void audioEngine.startPlayback(
+      project,
+      startBeat,
+      loopEnabled,
+      (beat) => {
+        setPlayheadBeat(beat);
+      },
+      (endedReturnBeat) => {
+        setIsPlaying(false);
+        setRulerBeat(endedReturnBeat);
+        setPlayheadBeat(endedReturnBeat);
+      },
+    );
+  }, [isPlaying, loopEnabled, project, rulerBeat, wavStatus]);
+
+  const handleReturn = useCallback(() => {
+    const targetBeat = project.isolation.enabled
+      ? Math.min(project.isolation.pointABeat, project.isolation.pointBBeat)
+      : 0;
+    prePlayRulerBeatRef.current = targetBeat;
+    setRulerBeat(targetBeat);
+    setPlayheadBeat(targetBeat);
+    if (isPlaying) {
+      audioEngine.jumpPlaybackToBeat(targetBeat);
+    }
+  }, [isPlaying, project.isolation]);
+
+  const handleToggleLoop = useCallback(() => {
+    setLoopEnabled((prev) => {
+      const next = !prev;
+      audioEngine.updateLiveProject(project, next);
+      return next;
+    });
+  }, [project]);
+
+  const handleSetRulerBeat = useCallback(
+    (beat: number) => {
+      const clamped = Math.max(0, Math.min(project.bars * project.beatsPerBar, beat));
+      setRulerBeat(clamped);
+      if (!isPlaying) {
+        setPlayheadBeat(clamped);
+        prePlayRulerBeatRef.current = clamped;
+      } else {
+        prePlayRulerBeatRef.current = clamped;
+        audioEngine.jumpPlaybackToBeat(clamped);
+      }
+    },
+    [isPlaying, project.bars, project.beatsPerBar],
+  );
+
+  const handleAuditionNote = useCallback(
+    (midi: number, layerId?: string) => {
+      const layer =
+        project.layers.find((l) => l.id === (layerId ?? activeLayerId)) ?? project.layers[0];
+      if (!layer) return;
+      void audioEngine.auditionNote(midi, layer, project.masterVolume);
+    },
+    [activeLayerId, project.layers, project.masterVolume],
+  );
+
+  // Notes, Layers, Sections, Fades updaters
+  const handleChangeNotes = useCallback(
+    (updater: (prev: NoteItem[]) => NoteItem[]) => {
+      updateProject((p) => ({ ...p, notes: updater(p.notes) }));
+    },
+    [updateProject],
+  );
+
+  const handleAddLayer = useCallback(() => {
+    const idx = project.layers.length;
+    const newLayer = createDefaultLayer({
+      id: makeId('layer'),
+      name: `Layer ${idx + 1}`,
+      color: LAYER_COLORS[idx % LAYER_COLORS.length],
+    });
+    updateProject((p) => ({ ...p, layers: [...p.layers, newLayer] }));
+    setActiveLayerId(newLayer.id);
+  }, [project.layers.length, updateProject]);
+
+  const handleUpdateLayer = useCallback(
+    (id: string, patch: Partial<Layer>) => {
+      updateProject((p) => ({
+        ...p,
+        layers: p.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)),
+      }));
+    },
+    [updateProject],
+  );
+
+  const handleCopyLayer = useCallback(
+    (id: string) => {
+      const src = project.layers.find((l) => l.id === id);
+      if (!src) return;
+      const newLayerId = makeId('layer');
+      const idx = project.layers.length;
+      const clonedLayer: Layer = {
+        ...src,
+        id: newLayerId,
+        name: `${src.name} Copy`,
+        color: LAYER_COLORS[idx % LAYER_COLORS.length],
+        effectParams: JSON.parse(JSON.stringify(src.effectParams)),
+      };
+      const clonedNotes: NoteItem[] = project.notes
+        .filter((n) => n.layerId === id)
+        .map((n) => ({
+          ...n,
+          id: makeId('n'),
+          layerId: newLayerId,
+        }));
+
+      updateProject((p) => ({
+        ...p,
+        layers: [...p.layers, clonedLayer],
+        notes: [...p.notes, ...clonedNotes],
+      }));
+      setActiveLayerId(newLayerId);
+    },
+    [project.layers, project.notes, updateProject],
+  );
+
+  const handleDeleteLayer = useCallback(
+    (id: string) => {
+      if (project.layers.length <= 1) return;
+      const remaining = project.layers.filter((l) => l.id !== id);
+      const fallbackId = remaining[0].id;
+      updateProject((p) => ({
+        ...p,
+        layers: remaining,
+        notes: p.notes.filter((n) => n.layerId !== id),
+      }));
+      if (activeLayerId === id) {
+        setActiveLayerId(fallbackId);
+      }
+    },
+    [activeLayerId, project.layers, updateProject],
+  );
+
+  const handleAddSection = useCallback(
+    (barFrom?: number, barTo?: number) => {
+      const currentBar = Math.max(1, Math.floor(rulerBeat / project.beatsPerBar) + 1);
+      const from = barFrom ?? currentBar;
+      const to = barTo ?? Math.min(Math.max(1, Math.ceil(project.bars)), from + 3);
+      const idx = project.sections.length;
+      const newSec: Section = {
+        id: makeId('sec'),
+        name: `Section ${idx + 1}`,
+        barFrom: from,
+        barTo: to,
+        color: SECTION_COLORS[idx % SECTION_COLORS.length],
+      };
+      updateProject((p) => ({ ...p, sections: [...p.sections, newSec] }));
+    },
+    [project.bars, project.beatsPerBar, project.sections.length, rulerBeat, updateProject],
+  );
+
+  const handleUpdateSection = useCallback(
+    (id: string, patch: Partial<Section>) => {
+      updateProject((p) => ({
+        ...p,
+        sections: p.sections.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+      }));
+    },
+    [updateProject],
+  );
+
+  const handleCopySection = useCallback(
+    (id: string, targetBar: number) => {
+      const sec = project.sections.find((s) => s.id === id);
+      if (!sec) return;
+      const startBeat = (sec.barFrom - 1) * project.beatsPerBar;
+      const endBeat = sec.barTo * project.beatsPerBar;
+      const targetStartBeat = (targetBar - 1) * project.beatsPerBar;
+      const shift = targetStartBeat - startBeat;
+
+      const sourceNotes = project.notes.filter(
+        (n) => n.startBeat >= startBeat - 0.0001 && n.startBeat < endBeat,
+      );
+      const copiedNotes: NoteItem[] = sourceNotes.map((n) => ({
+        ...n,
+        id: makeId('n'),
+        startBeat: Math.max(0, n.startBeat + shift),
+      }));
+
+      const spanBars = sec.barTo - sec.barFrom;
+      const copiedSec: Section = {
+        id: makeId('sec'),
+        name: `${sec.name} Copy`,
+        barFrom: targetBar,
+        barTo: targetBar + spanBars,
+        color: SECTION_COLORS[project.sections.length % SECTION_COLORS.length],
+      };
+
+      const requiredBars = Math.max(project.bars, copiedSec.barTo);
+      updateProject((p) => ({
+        ...p,
+        bars: requiredBars,
+        notes: [...p.notes, ...copiedNotes],
+        sections: [...p.sections, copiedSec],
+      }));
+    },
+    [project.bars, project.beatsPerBar, project.notes, project.sections, updateProject],
+  );
+
+  const handleDeleteSection = useCallback(
+    (id: string) => {
+      updateProject((p) => ({
+        ...p,
+        sections: p.sections.filter((s) => s.id !== id),
+      }));
+    },
+    [updateProject],
+  );
+
+  const handleUpdateBarFade = useCallback(
+    (bar: number, patch: Partial<BarFade>) => {
+      updateProject((p) => {
+        const existing = p.barFades.find((b) => b.bar === bar);
+        if (existing) {
+          return {
+            ...p,
+            barFades: p.barFades.map((b) => (b.bar === bar ? { ...b, ...patch } : b)),
+          };
+        }
+        const created: BarFade = {
+          bar,
+          fadeIn: false,
+          fadeInBeats: 1,
+          fadeOut: false,
+          fadeOutBeats: 1,
+          ...patch,
+        };
+        return { ...p, barFades: [...p.barFades, created] };
+      });
+    },
+    [updateProject],
+  );
+
+  const handleUpdateIsolation = useCallback(
+    (patch: Partial<IsolationRange>) => {
+      updateProject((p) => ({
+        ...p,
+        isolation: { ...p.isolation, ...patch },
+      }));
+    },
+    [updateProject],
+  );
+
+  // Effects & Instruments updates
+  const handleUpdateLayerEffect = useCallback(
+    (
+      layerId: string,
+      effectId: EffectId,
+      enabled: boolean,
+      paramKey?: string,
+      paramValue?: number | boolean,
+    ) => {
+      updateProject((p) => ({
+        ...p,
+        layers: p.layers.map((l) => {
+          if (l.id !== layerId) return l;
+          const nextParams = { ...l.effectParams };
+          if (paramKey !== undefined && paramValue !== undefined) {
+            nextParams[effectId] = {
+              ...nextParams[effectId],
+              [paramKey]: paramValue,
+            };
+          }
+          return {
+            ...l,
+            effectId,
+            effectEnabled: enabled,
+            effectParams: nextParams,
+          };
+        }),
+      }));
+    },
+    [updateProject],
+  );
+
+  const handleSelectInstrument = useCallback(
+    (layerId: string, instrumentId: InstrumentId) => {
+      handleUpdateLayer(layerId, { instrumentId });
+    },
+    [handleUpdateLayer],
+  );
+
+  // JSON Import
+  const handleImportJsonText = useCallback(
+    (rawText: string): string | null => {
+      try {
+        const parsed = JSON.parse(rawText);
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.notes)) {
+          return 'JSON must be an object containing a "notes" array.';
+        }
+        const normalized = normalizeProject(parsed);
+        setProjects((prev) => {
+          const exists = prev.some((p) => p.id === normalized.id);
+          if (exists) {
+            return prev.map((p) => (p.id === normalized.id ? normalized : p));
+          }
+          return [normalized, ...prev];
+        });
+        setActiveProjectId(normalized.id);
+        setActiveLayerId(normalized.layers[0]?.id ?? 'layer_main');
+        setRulerBeat(0);
+        setPlayheadBeat(0);
+        return null;
+      } catch (err) {
+        return err instanceof Error ? err.message : 'Invalid JSON syntax.';
+      }
+    },
+    [],
+  );
+
+  // WAV Export (pauses everything else!)
+  const handleExportWav = useCallback(async () => {
+    audioEngine.stopPlayback();
+    setIsPlaying(false);
+    setEffectsOpen(false);
+    setInstrumentsOpen(false);
+    setJsonOpen(false);
+    setProjectsOpen(false);
+
+    if (wavUrl) {
+      URL.revokeObjectURL(wavUrl);
+      setWavUrl(null);
+    }
+
+    setWavError(null);
+    setWavProgress(5);
+    setWavStatus('rendering');
+    setWavModalOpen(true);
+
+    try {
+      const blob = await audioEngine.renderWav(project, (pct) => setWavProgress(pct));
+      const url = URL.createObjectURL(blob);
+      setWavUrl(url);
+      setWavStatus('done');
+    } catch (err) {
+      setWavError(err instanceof Error ? err.message : 'WAV export failed.');
+      setWavStatus('error');
+    }
+  }, [project, wavUrl]);
+
+  const handleCloseWavModal = useCallback(() => {
+    if (wavStatus === 'rendering') return;
+    setWavModalOpen(false);
+    setWavStatus('idle');
+    if (wavUrl) {
+      URL.revokeObjectURL(wavUrl);
+      setWavUrl(null);
+    }
+  }, [wavStatus, wavUrl]);
+
+  // Project Manager operations
+  const handleCreateProject = useCallback((name: string) => {
+    audioEngine.stopPlayback();
+    setIsPlaying(false);
+    const fresh: ProjectData = {
+      ...createInitialProject(),
+      id: makeId('proj'),
+      name,
+      notes: [],
+      updatedAt: Date.now(),
+    };
+    setProjects((prev) => [fresh, ...prev]);
+    setActiveProjectId(fresh.id);
+    setActiveLayerId(fresh.layers[0].id);
+    setRulerBeat(0);
+    setPlayheadBeat(0);
+  }, []);
+
+  const handleSelectProject = useCallback((id: string) => {
+    audioEngine.stopPlayback();
+    setIsPlaying(false);
+    setActiveProjectId(id);
+    setRulerBeat(0);
+    setPlayheadBeat(0);
+  }, []);
+
+  const handleRenameProject = useCallback((id: string, name: string) => {
+    setProjects((prev) => prev.map((p) => (p.id === id ? { ...p, name } : p)));
+  }, []);
+
+  const handleDuplicateProject = useCallback(
+    (id: string) => {
+      const src = projects.find((p) => p.id === id);
+      if (!src) return;
+      const cloned: ProjectData = {
+        ...JSON.parse(JSON.stringify(src)),
+        id: makeId('proj'),
+        name: `${src.name} Copy`,
+        updatedAt: Date.now(),
+      };
+      setProjects((prev) => [cloned, ...prev]);
+      setActiveProjectId(cloned.id);
+    },
+    [projects],
+  );
+
+  const handleDeleteProject = useCallback(
+    (id: string) => {
+      if (projects.length <= 1) return;
+      const remaining = projects.filter((p) => p.id !== id);
+      setProjects(remaining);
+      if (activeProjectId === id) {
+        setActiveProjectId(remaining[0].id);
+      }
+    },
+    [activeProjectId, projects],
+  );
+
+  const activeLayer = project.layers.find((l) => l.id === activeLayerId) ?? project.layers[0];
+  const activeEffectLabel = activeLayer
+    ? getEffectDefinition(activeLayer.effectId).name
+    : 'No Effect';
+  const activeInstrumentLabel = activeLayer
+    ? getInstrumentDefinition(activeLayer.instrumentId).name
+    : 'Piano';
+
+  const safeWavFileName = `${(project.name || 'song').toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}.wav`;
+
+  return (
+    <div className="h-dvh w-screen overflow-hidden flex flex-col bg-[#0B0E14] text-slate-100">
+      <TopToolbar
+        projectName={project.name}
+        viewMode={viewMode}
+        onChangeView={setViewMode}
+        isPlaying={isPlaying}
+        onTogglePlayStop={handleTogglePlayStop}
+        onReturn={handleReturn}
+        loopEnabled={loopEnabled}
+        onToggleLoop={handleToggleLoop}
+        bars={project.bars}
+        onChangeBars={(bars) => updateProject((p) => ({ ...p, bars }))}
+        bpm={project.bpm}
+        onChangeBpm={(bpm) => updateProject((p) => ({ ...p, bpm }))}
+        beatsPerBar={project.beatsPerBar}
+        onChangeBeatsPerBar={(beatsPerBar) => updateProject((p) => ({ ...p, beatsPerBar }))}
+        activeEffectLabel={activeEffectLabel}
+        activeInstrumentLabel={activeInstrumentLabel}
+        onOpenEffects={() => {
+          setModalTargetLayerId(activeLayerId);
+          setEffectsOpen(true);
+        }}
+        onOpenInstruments={() => {
+          setModalTargetLayerId(activeLayerId);
+          setInstrumentsOpen(true);
+        }}
+        onOpenJson={() => setJsonOpen(true)}
+        onExportWav={() => void handleExportWav()}
+        onOpenProjects={() => setProjectsOpen(true)}
+        onClearAll={() => setClearConfirmOpen(true)}
+        isExporting={wavStatus === 'rendering'}
+      />
+
+      {viewMode === 'timeline' && (
+        <TimelineView
+          bars={project.bars}
+          bpm={project.bpm}
+          beatsPerBar={project.beatsPerBar}
+          notes={project.notes}
+          onChangeNotes={handleChangeNotes}
+          layers={project.layers}
+          activeLayerId={activeLayerId}
+          onSelectActiveLayer={setActiveLayerId}
+          onAddLayer={handleAddLayer}
+          onUpdateLayer={handleUpdateLayer}
+          onCopyLayer={handleCopyLayer}
+          onDeleteLayer={handleDeleteLayer}
+          onOpenLayerEffects={(lid) => {
+            setModalTargetLayerId(lid);
+            setEffectsOpen(true);
+          }}
+          masterVolume={project.masterVolume}
+          onChangeMasterVolume={(masterVolume) =>
+            updateProject((p) => ({ ...p, masterVolume }))
+          }
+          sections={project.sections}
+          onAddSection={handleAddSection}
+          onUpdateSection={handleUpdateSection}
+          onCopySection={handleCopySection}
+          onDeleteSection={handleDeleteSection}
+          barFades={project.barFades}
+          onUpdateBarFade={handleUpdateBarFade}
+          isolation={project.isolation}
+          onUpdateIsolation={handleUpdateIsolation}
+          rulerBeat={rulerBeat}
+          playheadBeat={playheadBeat}
+          isPlaying={isPlaying}
+          onSetRulerBeat={handleSetRulerBeat}
+          onAuditionNote={handleAuditionNote}
+          onTogglePlayStop={handleTogglePlayStop}
+        />
+      )}
+
+      {viewMode === 'sheet' && (
+        <MusicSheetView
+          project={project}
+          onBackToTimeline={() => setViewMode('timeline')}
+        />
+      )}
+
+      {viewMode === 'mixer' && (
+        <ToneMixerView
+          project={project}
+          onBackToTimeline={() => setViewMode('timeline')}
+        />
+      )}
+
+      {/* Modals */}
+      <EffectsModal
+        isOpen={effectsOpen}
+        onClose={() => setEffectsOpen(false)}
+        layers={project.layers}
+        targetLayerId={modalTargetLayerId}
+        onSelectTargetLayer={setModalTargetLayerId}
+        onUpdateLayerEffect={handleUpdateLayerEffect}
+        onAuditionNote={(midi, lid) => handleAuditionNote(midi, lid)}
+      />
+
+      <InstrumentsModal
+        isOpen={instrumentsOpen}
+        onClose={() => setInstrumentsOpen(false)}
+        layers={project.layers}
+        targetLayerId={modalTargetLayerId}
+        onSelectTargetLayer={setModalTargetLayerId}
+        onSelectInstrument={handleSelectInstrument}
+        onAuditionNote={(midi, lid) => handleAuditionNote(midi, lid)}
+      />
+
+      <JsonModal
+        isOpen={jsonOpen}
+        onClose={() => setJsonOpen(false)}
+        project={project}
+        onImportJsonText={handleImportJsonText}
+      />
+
+      <ProjectManagerModal
+        isOpen={projectsOpen}
+        onClose={() => setProjectsOpen(false)}
+        projects={projects}
+        activeProjectId={project.id}
+        onSelectProject={handleSelectProject}
+        onCreateProject={handleCreateProject}
+        onRenameProject={handleRenameProject}
+        onDuplicateProject={handleDuplicateProject}
+        onDeleteProject={handleDeleteProject}
+      />
+
+      <WavExportModal
+        isOpen={wavModalOpen}
+        progress={wavProgress}
+        status={wavStatus}
+        errorMessage={wavError}
+        downloadUrl={wavUrl}
+        fileName={safeWavFileName}
+        onClose={handleCloseWavModal}
+      />
+
+      <ClearConfirmModal
+        isOpen={clearConfirmOpen}
+        onCancel={() => setClearConfirmOpen(false)}
+        onConfirmClearNotes={() => {
+          audioEngine.stopPlayback();
+          setIsPlaying(false);
+          updateProject((p) => ({ ...p, notes: [] }));
+          setClearConfirmOpen(false);
+        }}
+      />
+    </div>
+  );
+}

@@ -1,0 +1,1479 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  MAX_MIDI,
+  MIN_MIDI,
+  TOTAL_ROWS,
+  isBlackKey,
+  midiToNoteName,
+} from '../constants/audioCatalog';
+import type {
+  BarFade,
+  IsolationRange,
+  Layer,
+  NoteItem,
+  Section,
+  SelectSubMode,
+  TimelineTool,
+} from '../types/music';
+import { makeId } from '../utils/projectStorage';
+import { SvgInspector, SvgIsolation } from './Icons';
+import { TimelineFloatingToolbar } from './TimelineFloatingToolbar';
+import { InspectorTab, TimelineInspector } from './TimelineInspector';
+
+interface TimelineViewProps {
+  bars: number;
+  bpm: number;
+  beatsPerBar: number;
+  notes: NoteItem[];
+  onChangeNotes: (updater: (prev: NoteItem[]) => NoteItem[]) => void;
+  layers: Layer[];
+  activeLayerId: string;
+  onSelectActiveLayer: (id: string) => void;
+  onAddLayer: () => void;
+  onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
+  onCopyLayer: (id: string) => void;
+  onDeleteLayer: (id: string) => void;
+  onOpenLayerEffects: (layerId: string) => void;
+  masterVolume: number;
+  onChangeMasterVolume: (vol: number) => void;
+  sections: Section[];
+  onAddSection: (barFrom?: number, barTo?: number) => void;
+  onUpdateSection: (id: string, patch: Partial<Section>) => void;
+  onCopySection: (id: string, targetBar: number) => void;
+  onDeleteSection: (id: string) => void;
+  barFades: BarFade[];
+  onUpdateBarFade: (bar: number, patch: Partial<BarFade>) => void;
+  isolation: IsolationRange;
+  onUpdateIsolation: (patch: Partial<IsolationRange>) => void;
+  rulerBeat: number;
+  playheadBeat: number;
+  isPlaying: boolean;
+  onSetRulerBeat: (beat: number) => void;
+  onAuditionNote: (midi: number, layerId?: string) => void;
+  onTogglePlayStop: () => void;
+}
+
+const RULER_HEIGHT = 48;
+const ROW_HEIGHT = 22;
+const LABEL_WIDTH_DESKTOP = 74;
+const LABEL_WIDTH_MOBILE = 58;
+
+export const TimelineView: React.FC<TimelineViewProps> = ({
+  bars,
+  beatsPerBar,
+  notes,
+  onChangeNotes,
+  layers,
+  activeLayerId,
+  onSelectActiveLayer,
+  onAddLayer,
+  onUpdateLayer,
+  onCopyLayer,
+  onDeleteLayer,
+  onOpenLayerEffects,
+  masterVolume,
+  onChangeMasterVolume,
+  sections,
+  onAddSection,
+  onUpdateSection,
+  onCopySection,
+  onDeleteSection,
+  barFades,
+  onUpdateBarFade,
+  isolation,
+  onUpdateIsolation,
+  rulerBeat,
+  playheadBeat,
+  isPlaying,
+  onSetRulerBeat,
+  onAuditionNote,
+  onTogglePlayStop,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const rulerCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const keysCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [viewportSize, setViewportSize] = useState({ width: 900, height: 600 });
+  const [beatWidth, setBeatWidth] = useState<number>(48);
+  const [scrollX, setScrollX] = useState<number>(0);
+  // Start centered around C4 (MIDI 60)
+  const [scrollY, setScrollY] = useState<number>(() => Math.max(0, (MAX_MIDI - 72) * ROW_HEIGHT));
+  const [snapStep, setSnapStep] = useState<number>(0.25);
+
+  const [activeTool, setActiveTool] = useState<TimelineTool>('draw');
+  const [selectSubMode, setSelectSubMode] = useState<SelectSubMode>('replace');
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [clipboard, setClipboard] = useState<NoteItem[]>([]);
+
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('note');
+
+  const [hoverCell, setHoverCell] = useState<{ midi: number | null; beat: number | null }>({
+    midi: null,
+    beat: null,
+  });
+  const [marquee, setMarquee] = useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  } | null>(null);
+
+  const isMobile = viewportSize.width < 640;
+  const labelWidth = isMobile ? LABEL_WIDTH_MOBILE : LABEL_WIDTH_DESKTOP;
+
+  const totalBeats = Math.max(1, bars * beatsPerBar);
+  const contentWidth = Math.max(viewportSize.width - labelWidth, totalBeats * beatWidth);
+  const contentHeight = TOTAL_ROWS * ROW_HEIGHT;
+
+  const maxScrollX = Math.max(0, contentWidth - Math.max(100, viewportSize.width - labelWidth));
+  const maxScrollY = Math.max(0, contentHeight - Math.max(100, viewportSize.height - RULER_HEIGHT));
+
+  const layerMap = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
+
+  // Ensure selectedIds never retain notes belonging to hidden layers
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        const note = notes.find((n) => n.id === id);
+        if (!note) {
+          changed = true;
+          continue;
+        }
+        const layer = layerMap.get(note.layerId);
+        if (layer?.hidden) {
+          changed = true;
+          continue;
+        }
+        next.add(id);
+      }
+      return changed ? next : prev;
+    });
+  }, [notes, layerMap]);
+
+  const selectedNotes = useMemo(
+    () => notes.filter((n) => selectedIds.has(n.id)),
+    [notes, selectedIds],
+  );
+
+  // Measure workspace viewport
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const { width, height } = entry.contentRect;
+        setViewportSize({ width: Math.max(300, width), height: Math.max(240, height) });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const clampScroll = useCallback(
+    (sx: number, sy: number) => ({
+      x: Math.max(0, Math.min(maxScrollX, sx)),
+      y: Math.max(0, Math.min(maxScrollY, sy)),
+    }),
+    [maxScrollX, maxScrollY],
+  );
+
+  const snapBeat = useCallback(
+    (rawBeat: number) => {
+      const snapped = Math.round(rawBeat / snapStep) * snapStep;
+      return Math.max(0, Math.min(totalBeats - snapStep, Number(snapped.toFixed(4))));
+    },
+    [snapStep, totalBeats],
+  );
+
+  const handleZoom = useCallback(
+    (factor: number, anchorCanvasX?: number) => {
+      const gridW = Math.max(100, viewportSize.width - labelWidth);
+      const anchorX = anchorCanvasX ?? gridW / 2;
+      const beatAtAnchor = (scrollX + anchorX) / beatWidth;
+      const nextBeatWidth = Math.max(16, Math.min(180, beatWidth * factor));
+      const nextScrollX = beatAtAnchor * nextBeatWidth - anchorX;
+      setBeatWidth(nextBeatWidth);
+      setScrollX(Math.max(0, nextScrollX));
+    },
+    [beatWidth, labelWidth, scrollX, viewportSize.width],
+  );
+
+  const handleCopy = useCallback(() => {
+    if (selectedNotes.length === 0) return;
+    const minBeat = Math.min(...selectedNotes.map((n) => n.startBeat));
+    setClipboard(
+      selectedNotes.map((n) => ({
+        ...n,
+        startBeat: n.startBeat - minBeat,
+      })),
+    );
+  }, [selectedNotes]);
+
+  const handlePaste = useCallback(() => {
+    if (clipboard.length === 0) return;
+    const baseBeat = rulerBeat;
+    const newNotes: NoteItem[] = clipboard.map((c) => ({
+      ...c,
+      id: makeId('n'),
+      startBeat: Math.max(0, Math.min(totalBeats - 0.125, baseBeat + c.startBeat)),
+    }));
+    onChangeNotes((prev) => [...prev, ...newNotes]);
+    setSelectedIds(new Set(newNotes.map((n) => n.id)));
+  }, [clipboard, onChangeNotes, rulerBeat, totalBeats]);
+
+  const handleSelectAll = useCallback(() => {
+    const visibleIds = notes
+      .filter((n) => !layerMap.get(n.layerId)?.hidden)
+      .map((n) => n.id);
+    setSelectedIds(new Set(visibleIds));
+  }, [notes, layerMap]);
+
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedIds.size === 0) return;
+    onChangeNotes((prev) => prev.filter((n) => !selectedIds.has(n.id)));
+    setSelectedIds(new Set());
+  }, [onChangeNotes, selectedIds]);
+
+  const handleUpdateSelectedNotes = useCallback(
+    (patch: Partial<NoteItem>) => {
+      if (selectedIds.size === 0) return;
+      onChangeNotes((prev) =>
+        prev.map((n) => (selectedIds.has(n.id) ? { ...n, ...patch } : n)),
+      );
+    },
+    [onChangeNotes, selectedIds],
+  );
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        onTogglePlayStop();
+        return;
+      }
+
+      if (mod && key === 'c') {
+        e.preventDefault();
+        handleCopy();
+        return;
+      }
+      if (mod && key === 'v') {
+        e.preventDefault();
+        handlePaste();
+        return;
+      }
+      if (mod && key === 'a') {
+        e.preventDefault();
+        setActiveTool('select');
+        handleSelectAll();
+        return;
+      }
+
+      if (key === 'delete' || key === 'backspace') {
+        if (selectedIds.size > 0) {
+          e.preventDefault();
+          handleDeleteSelected();
+        }
+        return;
+      }
+
+      if (!mod && !e.altKey) {
+        if (key === 'd') setActiveTool('draw');
+        else if (key === 'm') setActiveTool('move');
+        else if (key === 'e') setActiveTool('erase');
+        else if (key === 's') setActiveTool('select');
+        else if (key === 'h') setActiveTool('pan');
+        else if (key === '=' || key === '+') handleZoom(1.25);
+        else if (key === '-') handleZoom(0.8);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleCopy,
+    handleDeleteSelected,
+    handlePaste,
+    handleSelectAll,
+    handleZoom,
+    onTogglePlayStop,
+    selectedIds.size,
+  ]);
+
+  // Draw Frozen Top Ruler Canvas
+  useEffect(() => {
+    const canvas = rulerCanvasRef.current;
+    if (!canvas) return;
+    const width = Math.max(100, viewportSize.width - labelWidth);
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(RULER_HEIGHT * dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, RULER_HEIGHT);
+
+    // Background
+    ctx.fillStyle = '#131722';
+    ctx.fillRect(0, 0, width, RULER_HEIGHT);
+
+    // Top section strip (0..16px)
+    ctx.fillStyle = '#0E121B';
+    ctx.fillRect(0, 0, width, 16);
+
+    for (const sec of sections) {
+      const startBeat = (sec.barFrom - 1) * beatsPerBar;
+      const endBeat = sec.barTo * beatsPerBar;
+      const x1 = startBeat * beatWidth - scrollX;
+      const x2 = endBeat * beatWidth - scrollX;
+      if (x2 < 0 || x1 > width) continue;
+
+      const drawX = Math.max(0, x1);
+      const drawW = Math.min(width, x2) - drawX;
+      if (drawW <= 1) continue;
+
+      ctx.fillStyle = `${sec.color}33`;
+      ctx.fillRect(drawX, 1, drawW, 14);
+      ctx.fillStyle = sec.color;
+      ctx.fillRect(drawX, 1, drawW, 2);
+
+      if (drawW > 24) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(drawX + 2, 1, drawW - 4, 14);
+        ctx.clip();
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(sec.name, drawX + 5, 9);
+        ctx.restore();
+      }
+    }
+
+    // Isolation region highlight on ruler
+    if (isolation.enabled) {
+      const aX = Math.min(isolation.pointABeat, isolation.pointBBeat) * beatWidth - scrollX;
+      const bX = Math.max(isolation.pointABeat, isolation.pointBBeat) * beatWidth - scrollX;
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.fillRect(aX, 16, Math.max(0, bX - aX), RULER_HEIGHT - 16);
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(aX, 16, Math.max(0, bX - aX), 2);
+    }
+
+    // Bar & Beat ticks
+    const firstVisibleBeat = Math.max(0, Math.floor(scrollX / beatWidth));
+    const lastVisibleBeat = Math.min(Math.ceil(totalBeats), Math.ceil((scrollX + width) / beatWidth));
+
+    for (let b = firstVisibleBeat; b <= lastVisibleBeat; b++) {
+      const x = b * beatWidth - scrollX;
+      const isBarStart = b % beatsPerBar === 0;
+      const barNum = Math.floor(b / beatsPerBar) + 1;
+
+      // Highlight hovered beat column
+      if (hoverCell.beat !== null && Math.floor(hoverCell.beat) === b) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+        ctx.fillRect(x, 16, beatWidth, RULER_HEIGHT - 16);
+      }
+
+      ctx.strokeStyle = isBarStart ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.1)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, isBarStart ? 16 : 34);
+      ctx.lineTo(x + 0.5, RULER_HEIGHT);
+      ctx.stroke();
+
+      if (isBarStart && barNum <= Math.ceil(bars)) {
+        ctx.fillStyle = '#CBD5E1';
+        ctx.font = '600 11px "JetBrains Mono", monospace';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(barNum), x + 5, 29);
+
+        // Fade-in / Fade-out badges on bar ruler
+        const bf = barFades.find((f) => f.bar === barNum);
+        if (bf?.fadeIn) {
+          ctx.fillStyle = '#F59E0B';
+          ctx.beginPath();
+          ctx.moveTo(x + 2, RULER_HEIGHT - 2);
+          ctx.lineTo(x + 12, RULER_HEIGHT - 2);
+          ctx.lineTo(x + 12, RULER_HEIGHT - 8);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (bf?.fadeOut) {
+          const barEndX = Math.min(totalBeats, b + beatsPerBar) * beatWidth - scrollX;
+          ctx.fillStyle = '#F59E0B';
+          ctx.beginPath();
+          ctx.moveTo(barEndX - 12, RULER_HEIGHT - 8);
+          ctx.lineTo(barEndX - 12, RULER_HEIGHT - 2);
+          ctx.lineTo(barEndX - 2, RULER_HEIGHT - 2);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (beatWidth >= 34 && b < totalBeats) {
+        const beatInBar = (b % beatsPerBar) + 1;
+        ctx.fillStyle = '#64748B';
+        ctx.font = '500 10px "JetBrains Mono", monospace';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`.${beatInBar}`, x + 3, 39);
+      }
+    }
+
+    // Point A & Point B Flags
+    if (isolation.enabled) {
+      const drawFlag = (beat: number, label: string) => {
+        const fx = beat * beatWidth - scrollX;
+        if (fx < -20 || fx > width + 20) return;
+        ctx.fillStyle = '#38BDF8';
+        ctx.fillRect(fx - 1, 16, 2, RULER_HEIGHT - 16);
+        ctx.beginPath();
+        ctx.roundRect(fx - 8, 16, 16, 15, 3);
+        ctx.fill();
+        ctx.fillStyle = '#082F49';
+        ctx.font = '700 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, fx, 24);
+        ctx.textAlign = 'left';
+      };
+      drawFlag(isolation.pointABeat, 'A');
+      drawFlag(isolation.pointBBeat, 'B');
+    }
+
+    // Timeline Ruler (Static start marker) & Playhead
+    const rulerX = rulerBeat * beatWidth - scrollX;
+    if (rulerX >= -12 && rulerX <= width + 12) {
+      ctx.fillStyle = '#F59E0B';
+      ctx.beginPath();
+      ctx.moveTo(rulerX - 6, RULER_HEIGHT - 12);
+      ctx.lineTo(rulerX + 6, RULER_HEIGHT - 12);
+      ctx.lineTo(rulerX + 6, RULER_HEIGHT - 6);
+      ctx.lineTo(rulerX, RULER_HEIGHT);
+      ctx.lineTo(rulerX - 6, RULER_HEIGHT - 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    if (isPlaying) {
+      const playX = playheadBeat * beatWidth - scrollX;
+      if (playX >= -6 && playX <= width + 6) {
+        ctx.fillStyle = '#10B981';
+        ctx.fillRect(playX - 1.5, 16, 3, RULER_HEIGHT - 16);
+      }
+    }
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+    ctx.beginPath();
+    ctx.moveTo(0, RULER_HEIGHT - 0.5);
+    ctx.lineTo(width, RULER_HEIGHT - 0.5);
+    ctx.stroke();
+  }, [
+    barFades,
+    bars,
+    beatWidth,
+    beatsPerBar,
+    hoverCell.beat,
+    isPlaying,
+    isolation,
+    labelWidth,
+    playheadBeat,
+    rulerBeat,
+    scrollX,
+    sections,
+    totalBeats,
+    viewportSize.width,
+  ]);
+
+  // Draw Frozen Left Note Labels (7 Octaves)
+  useEffect(() => {
+    const canvas = keysCanvasRef.current;
+    if (!canvas) return;
+    const height = Math.max(100, viewportSize.height - RULER_HEIGHT);
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(labelWidth * dpr);
+    canvas.height = Math.floor(height * dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, labelWidth, height);
+
+    const startRow = Math.max(0, Math.floor(scrollY / ROW_HEIGHT));
+    const endRow = Math.min(TOTAL_ROWS - 1, Math.ceil((scrollY + height) / ROW_HEIGHT));
+
+    for (let r = startRow; r <= endRow; r++) {
+      const midi = MAX_MIDI - r;
+      const y = r * ROW_HEIGHT - scrollY;
+      const black = isBlackKey(midi);
+      const isHovered = hoverCell.midi === midi;
+      const isC = midi % 12 === 0;
+
+      ctx.fillStyle = isHovered
+        ? '#F59E0B'
+        : black
+          ? '#151A26'
+          : '#232B3D';
+      ctx.fillRect(0, y, labelWidth, ROW_HEIGHT);
+
+      if (black && !isHovered) {
+        ctx.fillStyle = '#0B0E14';
+        ctx.fillRect(0, y + 2, labelWidth * 0.62, ROW_HEIGHT - 4);
+      }
+
+      // Row divider
+      ctx.strokeStyle = isC ? 'rgba(245, 158, 11, 0.3)' : 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, y + ROW_HEIGHT - 0.5);
+      ctx.lineTo(labelWidth, y + ROW_HEIGHT - 0.5);
+      ctx.stroke();
+
+      // Label text
+      const name = midiToNoteName(midi);
+      ctx.fillStyle = isHovered ? '#0B0E14' : isC ? '#FBBF24' : black ? '#94A3B8' : '#E2E8F0';
+      ctx.font = `${isC || isHovered ? '700' : '500'} 10px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(name, labelWidth - 6, y + ROW_HEIGHT / 2);
+    }
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.beginPath();
+    ctx.moveTo(labelWidth - 0.5, 0);
+    ctx.lineTo(labelWidth - 0.5, height);
+    ctx.stroke();
+  }, [hoverCell.midi, labelWidth, scrollY, viewportSize.height]);
+
+  // Draw Main Note Graph Canvas
+  useEffect(() => {
+    const canvas = gridCanvasRef.current;
+    if (!canvas) return;
+    const width = Math.max(100, viewportSize.width - labelWidth);
+    const height = Math.max(100, viewportSize.height - RULER_HEIGHT);
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const startRow = Math.max(0, Math.floor(scrollY / ROW_HEIGHT));
+    const endRow = Math.min(TOTAL_ROWS - 1, Math.ceil((scrollY + height) / ROW_HEIGHT));
+
+    // 1. Horizontal Pitch Rows & Row Highlighting
+    for (let r = startRow; r <= endRow; r++) {
+      const midi = MAX_MIDI - r;
+      const y = r * ROW_HEIGHT - scrollY;
+      const black = isBlackKey(midi);
+      const isHoverRow = hoverCell.midi === midi;
+
+      ctx.fillStyle = isHoverRow
+        ? 'rgba(245, 158, 11, 0.11)'
+        : black
+          ? '#0D1119'
+          : '#111622';
+      ctx.fillRect(0, y, width, ROW_HEIGHT);
+
+      const isC = midi % 12 === 0;
+      ctx.strokeStyle = isC ? 'rgba(245, 158, 11, 0.22)' : 'rgba(255,255,255,0.04)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, y + ROW_HEIGHT - 0.5);
+      ctx.lineTo(width, y + ROW_HEIGHT - 0.5);
+      ctx.stroke();
+    }
+
+    // 2. Vertical Beat & Bar Columns + Column Highlighting
+    const firstBeat = Math.max(0, Math.floor(scrollX / beatWidth));
+    const lastBeat = Math.min(Math.ceil(totalBeats), Math.ceil((scrollX + width) / beatWidth));
+
+    for (let b = firstBeat; b <= lastBeat; b++) {
+      const x = b * beatWidth - scrollX;
+      const isBar = b % beatsPerBar === 0;
+
+      if (hoverCell.beat !== null && Math.floor(hoverCell.beat) === b && b < totalBeats) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+        ctx.fillRect(x, 0, beatWidth, height);
+      }
+
+      // Highlight active beat column during playback
+      if (isPlaying && Math.floor(playheadBeat) === b && b < totalBeats) {
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.08)';
+        ctx.fillRect(x, 0, beatWidth, height);
+      }
+
+      ctx.strokeStyle = isBar ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.05)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, height);
+      ctx.stroke();
+
+      // Sub-beat divisions when zoomed in
+      if (beatWidth >= 42 && b < totalBeats) {
+        const subX = x + beatWidth * 0.5;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)';
+        ctx.beginPath();
+        ctx.moveTo(subX + 0.5, 0);
+        ctx.lineTo(subX + 0.5, height);
+        ctx.stroke();
+      }
+    }
+
+    // Total song end boundary shade
+    const songEndX = totalBeats * beatWidth - scrollX;
+    if (songEndX < width) {
+      ctx.fillStyle = 'rgba(5, 7, 11, 0.72)';
+      ctx.fillRect(Math.max(0, songEndX), 0, width - Math.max(0, songEndX), height);
+    }
+
+    // 3. Bar Fade In / Out visual overlays
+    for (const bf of barFades) {
+      if (!bf.fadeIn && !bf.fadeOut) continue;
+      const barStartX = (bf.bar - 1) * beatsPerBar * beatWidth - scrollX;
+      const barEndX = Math.min(totalBeats, bf.bar * beatsPerBar) * beatWidth - scrollX;
+      if (barEndX < 0 || barStartX > width) continue;
+
+      if (bf.fadeIn && bf.fadeInBeats > 0) {
+        const fadeW = bf.fadeInBeats * beatWidth;
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
+        ctx.beginPath();
+        ctx.moveTo(barStartX, 0);
+        ctx.lineTo(barStartX + fadeW, 0);
+        ctx.lineTo(barStartX, 36);
+        ctx.closePath();
+        ctx.fill();
+      }
+      if (bf.fadeOut && bf.fadeOutBeats > 0) {
+        const fadeW = bf.fadeOutBeats * beatWidth;
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
+        ctx.beginPath();
+        ctx.moveTo(barEndX, 0);
+        ctx.lineTo(barEndX - fadeW, 0);
+        ctx.lineTo(barEndX, 36);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // 4. Point A - B Isolation outside shading
+    if (isolation.enabled) {
+      const aX = Math.min(isolation.pointABeat, isolation.pointBBeat) * beatWidth - scrollX;
+      const bX = Math.max(isolation.pointABeat, isolation.pointBBeat) * beatWidth - scrollX;
+      ctx.fillStyle = 'rgba(4, 7, 13, 0.55)';
+      if (aX > 0) ctx.fillRect(0, 0, Math.min(width, aX), height);
+      if (bX < width) ctx.fillRect(Math.max(0, bX), 0, width - Math.max(0, bX), height);
+
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+      ctx.lineWidth = 1.5;
+      if (aX >= 0 && aX <= width) {
+        ctx.beginPath();
+        ctx.moveTo(aX, 0);
+        ctx.lineTo(aX, height);
+        ctx.stroke();
+      }
+      if (bX >= 0 && bX <= width) {
+        ctx.beginPath();
+        ctx.moveTo(bX, 0);
+        ctx.lineTo(bX, height);
+        ctx.stroke();
+      }
+    }
+
+    // 5. Render Notes (skip hidden layers)
+    for (const note of notes) {
+      const layer = layerMap.get(note.layerId);
+      if (layer?.hidden) continue;
+
+      const row = MAX_MIDI - note.midi;
+      if (row < startRow - 1 || row > endRow + 1) continue;
+
+      const x = note.startBeat * beatWidth - scrollX;
+      const w = Math.max(8, note.duration * beatWidth - 1);
+      if (x + w < 0 || x > width) continue;
+
+      const y = row * ROW_HEIGHT - scrollY + 2;
+      const h = ROW_HEIGHT - 4;
+      const isSelected = selectedIds.has(note.id);
+      const baseColor = layer?.color ?? '#F59E0B';
+
+      ctx.save();
+      ctx.globalAlpha = layer?.muted ? 0.35 : 0.45 + note.velocity * 0.55;
+      ctx.fillStyle = baseColor;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 4);
+      ctx.fill();
+
+      // Highlight top edge
+      ctx.globalAlpha = layer?.muted ? 0.3 : 0.9;
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillRect(x + 2, y + 1, Math.max(2, w - 4), 2);
+
+      // Selected outline & resize grip
+      if (isSelected) {
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 4);
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(x + w - 4, y + 3, 2.5, h - 6);
+      }
+
+      // Note label when wide enough
+      if (w >= 34) {
+        ctx.globalAlpha = layer?.muted ? 0.5 : 0.95;
+        ctx.fillStyle = '#0B0E14';
+        ctx.font = '700 10px "JetBrains Mono", monospace';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(midiToNoteName(note.midi), x + 5, y + h / 2);
+      }
+      ctx.restore();
+    }
+
+    // 6. Marquee selection box
+    if (marquee) {
+      const mx = Math.min(marquee.x1, marquee.x2);
+      const my = Math.min(marquee.y1, marquee.y2);
+      const mw = Math.abs(marquee.x2 - marquee.x1);
+      const mh = Math.abs(marquee.y2 - marquee.y1);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.fillRect(mx, my, mw, mh);
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(mx, my, mw, mh);
+    }
+
+    // 7. Ruler / Playhead vertical line
+    const activeBeat = isPlaying ? playheadBeat : rulerBeat;
+    const lineX = activeBeat * beatWidth - scrollX;
+    if (lineX >= -2 && lineX <= width + 2) {
+      ctx.strokeStyle = isPlaying ? '#10B981' : '#F59E0B';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(lineX, 0);
+      ctx.lineTo(lineX, height);
+      ctx.stroke();
+    }
+  }, [
+    barFades,
+    beatWidth,
+    beatsPerBar,
+    hoverCell.beat,
+    hoverCell.midi,
+    isPlaying,
+    isolation,
+    labelWidth,
+    layerMap,
+    marquee,
+    notes,
+    playheadBeat,
+    rulerBeat,
+    scrollX,
+    scrollY,
+    selectedIds,
+    totalBeats,
+    viewportSize.height,
+    viewportSize.width,
+  ]);
+
+  // Hit test helper for visible (non-hidden) notes
+  const findVisibleNoteAt = useCallback(
+    (canvasX: number, canvasY: number): { note: NoteItem; onResizeEdge: boolean } | null => {
+      const beat = (scrollX + canvasX) / beatWidth;
+      const row = Math.floor((scrollY + canvasY) / ROW_HEIGHT);
+      const midi = MAX_MIDI - row;
+
+      // Reverse iterate so topmost rendered note wins
+      for (let i = notes.length - 1; i >= 0; i--) {
+        const n = notes[i];
+        if (n.midi !== midi) continue;
+        const layer = layerMap.get(n.layerId);
+        if (layer?.hidden) continue;
+
+        if (beat >= n.startBeat && beat <= n.startBeat + n.duration) {
+          const noteRightPx = (n.startBeat + n.duration) * beatWidth - scrollX;
+          const onResizeEdge = canvasX >= noteRightPx - 12 && noteRightPx - (n.startBeat * beatWidth - scrollX) >= 16;
+          return { note: n, onResizeEdge };
+        }
+      }
+      return null;
+    },
+    [beatWidth, layerMap, notes, scrollX, scrollY],
+  );
+
+  // Ruler Pointer Dragging (Ruler position or Point A / B handle)
+  const rulerDragRef = useRef<'ruler' | 'pointA' | 'pointB' | null>(null);
+
+  const handleRulerPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    const clickedBeat = Math.max(0, Math.min(totalBeats, (scrollX + x) / beatWidth));
+
+    if (isolation.enabled && y <= 32) {
+      const aX = isolation.pointABeat * beatWidth - scrollX;
+      const bX = isolation.pointBBeat * beatWidth - scrollX;
+      if (Math.abs(x - aX) <= 14) {
+        rulerDragRef.current = 'pointA';
+        return;
+      }
+      if (Math.abs(x - bX) <= 14) {
+        rulerDragRef.current = 'pointB';
+        return;
+      }
+    }
+
+    rulerDragRef.current = 'ruler';
+    onSetRulerBeat(snapBeat(clickedBeat));
+  };
+
+  const handleRulerPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const rawBeat = Math.max(0, Math.min(totalBeats, (scrollX + x) / beatWidth));
+    setHoverCell((prev) => ({ ...prev, beat: rawBeat }));
+
+    if (!rulerDragRef.current) return;
+    const snapped = Math.max(0, Math.min(totalBeats, Math.round(rawBeat / snapStep) * snapStep));
+    if (rulerDragRef.current === 'pointA') {
+      onUpdateIsolation({ pointABeat: snapped });
+    } else if (rulerDragRef.current === 'pointB') {
+      onUpdateIsolation({ pointBBeat: Math.max(0.25, snapped) });
+    } else {
+      onSetRulerBeat(snapped);
+    }
+  };
+
+  const handleRulerPointerUp = () => {
+    rulerDragRef.current = null;
+  };
+
+  // Left Piano Keys Audition
+  const lastAuditionedKeyRef = useRef<number | null>(null);
+  const keysPressedRef = useRef<boolean>(false);
+
+  const auditionKeyFromY = (clientY: number, el: HTMLCanvasElement) => {
+    const rect = el.getBoundingClientRect();
+    const y = clientY - rect.top;
+    const row = Math.max(0, Math.min(TOTAL_ROWS - 1, Math.floor((scrollY + y) / ROW_HEIGHT)));
+    const midi = MAX_MIDI - row;
+    setHoverCell((prev) => ({ ...prev, midi }));
+    if (lastAuditionedKeyRef.current !== midi) {
+      lastAuditionedKeyRef.current = midi;
+      onAuditionNote(midi);
+    }
+  };
+
+  // Main Grid Pointer & Multi-Touch Handling
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchStateRef = useRef<{
+    distX: number;
+    beatWidth: number;
+    midX: number;
+    midY: number;
+  } | null>(null);
+
+  const gridActionRef = useRef<{
+    type: 'draw' | 'move' | 'resize' | 'erase' | 'select' | 'pan';
+    noteId?: string;
+    startBeat?: number;
+    startMidi?: number;
+    startX: number;
+    startY: number;
+    origScrollX: number;
+    origScrollY: number;
+    origPositions?: Map<string, { startBeat: number; midi: number; duration: number }>;
+    shiftKey: boolean;
+    altKey: boolean;
+  } | null>(null);
+
+  const handleGridPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = e.currentTarget;
+    canvas.setPointerCapture(e.pointerId);
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    activePointersRef.current.set(e.pointerId, { x, y });
+
+    // 2-finger pinch & pan on touch screens
+    if (activePointersRef.current.size === 2) {
+      gridActionRef.current = null;
+      setMarquee(null);
+      const pts = Array.from(activePointersRef.current.values());
+      pinchStateRef.current = {
+        distX: Math.max(20, Math.abs(pts[0].x - pts[1].x)),
+        beatWidth,
+        midX: (pts[0].x + pts[1].x) / 2,
+        midY: (pts[0].y + pts[1].y) / 2,
+      };
+      return;
+    }
+
+    if (activePointersRef.current.size > 2) return;
+
+    const rawBeat = Math.max(0, (scrollX + x) / beatWidth);
+    const row = Math.max(0, Math.min(TOTAL_ROWS - 1, Math.floor((scrollY + y) / ROW_HEIGHT)));
+    const midi = MAX_MIDI - row;
+    setHoverCell({ midi, beat: rawBeat });
+
+    if (activeTool === 'pan' || e.button === 1) {
+      gridActionRef.current = {
+        type: 'pan',
+        startX: x,
+        startY: y,
+        origScrollX: scrollX,
+        origScrollY: scrollY,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+      };
+      return;
+    }
+
+    if (activeTool === 'draw') {
+      const startBeat = snapBeat(rawBeat);
+      const id = makeId('n');
+      const newNote: NoteItem = {
+        id,
+        midi,
+        startBeat,
+        duration: Math.max(snapStep, 1),
+        velocity: 0.85,
+        layerId: activeLayerId,
+      };
+      onChangeNotes((prev) => [...prev, newNote]);
+      setSelectedIds(new Set([id]));
+      onAuditionNote(midi, activeLayerId);
+
+      gridActionRef.current = {
+        type: 'draw',
+        noteId: id,
+        startBeat,
+        startMidi: midi,
+        startX: x,
+        startY: y,
+        origScrollX: scrollX,
+        origScrollY: scrollY,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+      };
+      return;
+    }
+
+    if (activeTool === 'erase') {
+      const hit = findVisibleNoteAt(x, y);
+      if (hit) {
+        onChangeNotes((prev) => prev.filter((n) => n.id !== hit.note.id));
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(hit.note.id);
+          return next;
+        });
+      }
+      gridActionRef.current = {
+        type: 'erase',
+        startX: x,
+        startY: y,
+        origScrollX: scrollX,
+        origScrollY: scrollY,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+      };
+      return;
+    }
+
+    if (activeTool === 'move') {
+      const hit = findVisibleNoteAt(x, y);
+      if (!hit) {
+        setSelectedIds(new Set());
+        return;
+      }
+
+      let activeSel = selectedIds;
+      if (!selectedIds.has(hit.note.id)) {
+        activeSel = new Set([hit.note.id]);
+        setSelectedIds(activeSel);
+      }
+
+      const origPositions = new Map<string, { startBeat: number; midi: number; duration: number }>();
+      for (const n of notes) {
+        if (activeSel.has(n.id)) {
+          origPositions.set(n.id, {
+            startBeat: n.startBeat,
+            midi: n.midi,
+            duration: n.duration,
+          });
+        }
+      }
+
+      onAuditionNote(hit.note.midi, hit.note.layerId);
+
+      gridActionRef.current = {
+        type: hit.onResizeEdge ? 'resize' : 'move',
+        noteId: hit.note.id,
+        startBeat: rawBeat,
+        startMidi: midi,
+        startX: x,
+        startY: y,
+        origScrollX: scrollX,
+        origScrollY: scrollY,
+        origPositions,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+      };
+      return;
+    }
+
+    if (activeTool === 'select') {
+      const hit = findVisibleNoteAt(x, y);
+      if (hit) {
+        const mode: SelectSubMode = e.altKey
+          ? 'subtract'
+          : e.shiftKey
+            ? 'add'
+            : selectSubMode;
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          if (mode === 'add') {
+            next.add(hit.note.id);
+          } else if (mode === 'subtract') {
+            next.delete(hit.note.id);
+          } else {
+            return new Set([hit.note.id]);
+          }
+          return next;
+        });
+        onAuditionNote(hit.note.midi, hit.note.layerId);
+        return;
+      }
+
+      // Start marquee selection
+      setMarquee({ x1: x, y1: y, x2: x, y2: y });
+      gridActionRef.current = {
+        type: 'select',
+        startX: x,
+        startY: y,
+        origScrollX: scrollX,
+        origScrollY: scrollY,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+      };
+    }
+  };
+
+  const handleGridPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x, y });
+    }
+
+    // Two-finger pinch zoom & pan
+    if (activePointersRef.current.size === 2 && pinchStateRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const newDistX = Math.max(20, Math.abs(pts[0].x - pts[1].x));
+      const newMidX = (pts[0].x + pts[1].x) / 2;
+      const newMidY = (pts[0].y + pts[1].y) / 2;
+
+      const scale = newDistX / pinchStateRef.current.distX;
+      const nextBw = Math.max(16, Math.min(180, pinchStateRef.current.beatWidth * scale));
+      const dx = newMidX - pinchStateRef.current.midX;
+      const dy = newMidY - pinchStateRef.current.midY;
+
+      setBeatWidth(nextBw);
+      const clamped = clampScroll(scrollX - dx, scrollY - dy);
+      setScrollX(clamped.x);
+      setScrollY(clamped.y);
+      pinchStateRef.current.midX = newMidX;
+      pinchStateRef.current.midY = newMidY;
+      return;
+    }
+
+    const rawBeat = Math.max(0, (scrollX + x) / beatWidth);
+    const row = Math.max(0, Math.min(TOTAL_ROWS - 1, Math.floor((scrollY + y) / ROW_HEIGHT)));
+    const midi = MAX_MIDI - row;
+    setHoverCell({ midi, beat: rawBeat });
+
+    const action = gridActionRef.current;
+    if (!action) return;
+
+    if (action.type === 'pan') {
+      const dx = x - action.startX;
+      const dy = y - action.startY;
+      const clamped = clampScroll(action.origScrollX - dx, action.origScrollY - dy);
+      setScrollX(clamped.x);
+      setScrollY(clamped.y);
+      return;
+    }
+
+    if (action.type === 'draw' && action.noteId && action.startBeat !== undefined) {
+      const endBeat = Math.max(action.startBeat + snapStep, Math.round(rawBeat / snapStep) * snapStep);
+      const dur = Math.max(snapStep, Number((endBeat - action.startBeat).toFixed(4)));
+      onChangeNotes((prev) =>
+        prev.map((n) => (n.id === action.noteId ? { ...n, duration: dur } : n)),
+      );
+      return;
+    }
+
+    if (action.type === 'erase') {
+      const hit = findVisibleNoteAt(x, y);
+      if (hit) {
+        onChangeNotes((prev) => prev.filter((n) => n.id !== hit.note.id));
+      }
+      return;
+    }
+
+    if (
+      action.type === 'move' &&
+      action.origPositions &&
+      action.startBeat !== undefined &&
+      action.startMidi !== undefined
+    ) {
+      const dBeat = Math.round((rawBeat - action.startBeat) / snapStep) * snapStep;
+      const dMidi = midi - action.startMidi;
+      onChangeNotes((prev) =>
+        prev.map((n) => {
+          const orig = action.origPositions?.get(n.id);
+          if (!orig) return n;
+          return {
+            ...n,
+            startBeat: Math.max(0, Math.min(totalBeats - 0.125, Number((orig.startBeat + dBeat).toFixed(4)))),
+            midi: Math.max(MIN_MIDI, Math.min(MAX_MIDI, orig.midi + dMidi)),
+          };
+        }),
+      );
+      return;
+    }
+
+    if (action.type === 'resize' && action.origPositions && action.startBeat !== undefined) {
+      const dBeat = Math.round((rawBeat - action.startBeat) / snapStep) * snapStep;
+      onChangeNotes((prev) =>
+        prev.map((n) => {
+          const orig = action.origPositions?.get(n.id);
+          if (!orig) return n;
+          return {
+            ...n,
+            duration: Math.max(snapStep, Number((orig.duration + dBeat).toFixed(4))),
+          };
+        }),
+      );
+      return;
+    }
+
+    if (action.type === 'select') {
+      setMarquee({ x1: action.startX, y1: action.startY, x2: x, y2: y });
+    }
+  };
+
+  const handleGridPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchStateRef.current = null;
+    }
+
+    const action = gridActionRef.current;
+    if (action?.type === 'select' && marquee) {
+      const minX = Math.min(marquee.x1, marquee.x2);
+      const maxX = Math.max(marquee.x1, marquee.x2);
+      const minY = Math.min(marquee.y1, marquee.y2);
+      const maxY = Math.max(marquee.y1, marquee.y2);
+
+      const minBeat = (scrollX + minX) / beatWidth;
+      const maxBeat = (scrollX + maxX) / beatWidth;
+      const topRow = Math.floor((scrollY + minY) / ROW_HEIGHT);
+      const botRow = Math.floor((scrollY + maxY) / ROW_HEIGHT);
+      const topMidi = MAX_MIDI - topRow;
+      const botMidi = MAX_MIDI - botRow;
+
+      const matchedIds = notes
+        .filter((n) => {
+          if (layerMap.get(n.layerId)?.hidden) return false;
+          const overlapsBeat = n.startBeat + n.duration >= minBeat && n.startBeat <= maxBeat;
+          const overlapsPitch = n.midi <= topMidi && n.midi >= botMidi;
+          return overlapsBeat && overlapsPitch;
+        })
+        .map((n) => n.id);
+
+      const mode: SelectSubMode = action.altKey
+        ? 'subtract'
+        : action.shiftKey
+          ? 'add'
+          : selectSubMode;
+
+      setSelectedIds((prev) => {
+        if (mode === 'add') {
+          const next = new Set(prev);
+          matchedIds.forEach((id) => next.add(id));
+          return next;
+        }
+        if (mode === 'subtract') {
+          const next = new Set(prev);
+          matchedIds.forEach((id) => next.delete(id));
+          return next;
+        }
+        return new Set(matchedIds);
+      });
+
+      setMarquee(null);
+    }
+
+    gridActionRef.current = null;
+  };
+
+  // Mouse Wheel rules:
+  // - Shift + Wheel => Horizontal Scroll
+  // - Alt + Wheel => Horizontal Zoom
+  // - Wheel => Vertical Scroll
+  const handleGridWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cursorX = e.clientX - rect.left;
+
+    if (e.altKey) {
+      const zoomFactor = e.deltaY < 0 ? 1.14 : 0.88;
+      handleZoom(zoomFactor, cursorX);
+      return;
+    }
+
+    if (e.shiftKey) {
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      const clamped = clampScroll(scrollX + delta, scrollY);
+      setScrollX(clamped.x);
+      return;
+    }
+
+    const clamped = clampScroll(scrollX + e.deltaX, scrollY + e.deltaY);
+    setScrollX(clamped.x);
+    setScrollY(clamped.y);
+  };
+
+  const activeLayer = layers.find((l) => l.id === activeLayerId) ?? layers[0];
+
+  return (
+    <div className="flex-1 min-h-0 flex overflow-hidden relative bg-[#0B0E14]">
+      {/* Left/Center Piano Roll Area */}
+      <div
+        ref={containerRef}
+        className="flex-1 min-w-0 min-h-0 relative flex flex-col overflow-hidden"
+      >
+        {/* Top Row: Corner Snap Control + Frozen Bar & Beat Indicator */}
+        <div className="flex shrink-0" style={{ height: RULER_HEIGHT }}>
+          {/* Top-Left Corner Control */}
+          <div
+            className="shrink-0 bg-[#131722] border-r border-b border-white/[0.1] flex flex-col items-center justify-center gap-0.5 px-1"
+            style={{ width: labelWidth, height: RULER_HEIGHT }}
+          >
+            <button
+              type="button"
+              onClick={() =>
+                setSnapStep((s) => (s === 0.25 ? 0.5 : s === 0.5 ? 1 : 0.25))
+              }
+              title="Toggle Grid Snap Resolution (1/4, 1/2, 1 Beat)"
+              className="w-full h-6 rounded bg-[#1A202E] hover:bg-[#232B3E] text-[10px] font-mono-tabular text-amber-300 border border-white/[0.08] cursor-pointer"
+            >
+              {snapStep === 0.25 ? '1/4' : snapStep === 0.5 ? '1/2' : '1 Bt'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateIsolation({ enabled: !isolation.enabled })}
+              title="Toggle Point A-B Isolation"
+              className={`w-full h-4 rounded text-[9px] font-mono-tabular flex items-center justify-center gap-0.5 cursor-pointer ${
+                isolation.enabled
+                  ? 'bg-sky-500/25 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <SvgIsolation className="w-2.5 h-2.5" />
+              <span>A-B</span>
+            </button>
+          </div>
+
+          {/* Frozen Top Beat & Bar Ruler Canvas */}
+          <canvas
+            ref={rulerCanvasRef}
+            onPointerDown={handleRulerPointerDown}
+            onPointerMove={handleRulerPointerMove}
+            onPointerUp={handleRulerPointerUp}
+            onPointerCancel={handleRulerPointerUp}
+            className="flex-1 min-w-0 h-full touch-canvas cursor-pointer block"
+          />
+        </div>
+
+        {/* Bottom Row: Frozen Left Piano Keys + Main Note Graph Canvas */}
+        <div className="flex-1 min-h-0 flex overflow-hidden relative">
+          {/* Frozen Left Note Labels */}
+          <canvas
+            ref={keysCanvasRef}
+            style={{ width: labelWidth }}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              keysPressedRef.current = true;
+              auditionKeyFromY(e.clientY, e.currentTarget);
+            }}
+            onPointerMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const y = e.clientY - rect.top;
+              const row = Math.max(0, Math.min(TOTAL_ROWS - 1, Math.floor((scrollY + y) / ROW_HEIGHT)));
+              setHoverCell((prev) => ({ ...prev, midi: MAX_MIDI - row }));
+              if (keysPressedRef.current) {
+                auditionKeyFromY(e.clientY, e.currentTarget);
+              }
+            }}
+            onPointerUp={() => {
+              keysPressedRef.current = false;
+              lastAuditionedKeyRef.current = null;
+            }}
+            onPointerLeave={() => {
+              keysPressedRef.current = false;
+              lastAuditionedKeyRef.current = null;
+              setHoverCell((prev) => ({ ...prev, midi: null }));
+            }}
+            onWheel={(e) => {
+              e.preventDefault();
+              const clamped = clampScroll(scrollX, scrollY + e.deltaY);
+              setScrollY(clamped.y);
+            }}
+            className="shrink-0 h-full touch-canvas cursor-pointer block"
+          />
+
+          {/* Main Interactive Note Graph Canvas */}
+          <canvas
+            ref={gridCanvasRef}
+            onPointerDown={handleGridPointerDown}
+            onPointerMove={handleGridPointerMove}
+            onPointerUp={handleGridPointerUp}
+            onPointerCancel={handleGridPointerUp}
+            onPointerLeave={() => setHoverCell({ midi: null, beat: null })}
+            onWheel={handleGridWheel}
+            className={`flex-1 min-w-0 h-full touch-canvas block ${
+              activeTool === 'pan'
+                ? 'cursor-grab active:cursor-grabbing'
+                : activeTool === 'erase'
+                  ? 'cursor-crosshair'
+                  : 'cursor-crosshair'
+            }`}
+          />
+
+          {/* Compact Active Layer & Inspector Toggle Overlay (Top Right of Grid) */}
+          <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+            {activeLayer && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInspectorTab('layers');
+                  setInspectorOpen(true);
+                }}
+                title="Active layer for new notes"
+                className="h-9 px-2.5 rounded-lg bg-[#131722]/90 backdrop-blur-md border border-white/[0.1] text-xs text-slate-200 flex items-center gap-2 shadow-lg cursor-pointer"
+              >
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: activeLayer.color }}
+                />
+                <span className="max-w-[100px] truncate">{activeLayer.name}</span>
+              </button>
+            )}
+
+            {!inspectorOpen && (
+              <button
+                type="button"
+                onClick={() => setInspectorOpen(true)}
+                title="Open Inspector Sidebar"
+                aria-label="Open Inspector Sidebar"
+                className="h-9 px-2.5 rounded-lg bg-[#131722]/90 backdrop-blur-md border border-white/[0.1] text-slate-200 hover:text-white flex items-center gap-1.5 text-xs font-medium shadow-lg cursor-pointer"
+              >
+                <SvgInspector className="w-4 h-4 text-amber-400" />
+                <span className="hidden sm:inline">Inspector</span>
+              </button>
+            )}
+          </div>
+
+          {/* Floating Bottom-Center Icon Toolbar */}
+          <TimelineFloatingToolbar
+            activeTool={activeTool}
+            onChangeTool={setActiveTool}
+            selectSubMode={selectSubMode}
+            onChangeSelectSubMode={setSelectSubMode}
+            onSelectAll={handleSelectAll}
+            onZoomIn={() => handleZoom(1.25)}
+            onZoomOut={() => handleZoom(0.8)}
+            onCopy={handleCopy}
+            onPaste={handlePaste}
+            hasSelection={selectedIds.size > 0}
+            hasClipboard={clipboard.length > 0}
+            onDeleteSelected={handleDeleteSelected}
+          />
+        </div>
+      </div>
+
+      {/* Collapsible Right Inspector Sidebar */}
+      <TimelineInspector
+        isOpen={inspectorOpen}
+        onClose={() => setInspectorOpen(false)}
+        activeTab={inspectorTab}
+        onChangeTab={setInspectorTab}
+        selectedNotes={selectedNotes}
+        onUpdateSelectedNotes={handleUpdateSelectedNotes}
+        onDeleteSelectedNotes={handleDeleteSelected}
+        layers={layers}
+        activeLayerId={activeLayerId}
+        onSelectActiveLayer={onSelectActiveLayer}
+        onAddLayer={onAddLayer}
+        onUpdateLayer={onUpdateLayer}
+        onCopyLayer={onCopyLayer}
+        onDeleteLayer={onDeleteLayer}
+        onOpenLayerEffects={onOpenLayerEffects}
+        masterVolume={masterVolume}
+        onChangeMasterVolume={onChangeMasterVolume}
+        sections={sections}
+        bars={bars}
+        beatsPerBar={beatsPerBar}
+        onAddSection={onAddSection}
+        onUpdateSection={onUpdateSection}
+        onCopySection={onCopySection}
+        onDeleteSection={onDeleteSection}
+        onJumpToBar={(bar) => {
+          const targetBeat = Math.max(0, (bar - 1) * beatsPerBar);
+          onSetRulerBeat(targetBeat);
+          setScrollX(Math.max(0, targetBeat * beatWidth - 40));
+        }}
+        barFades={barFades}
+        onUpdateBarFade={onUpdateBarFade}
+        isolation={isolation}
+        onUpdateIsolation={onUpdateIsolation}
+        rulerBeat={rulerBeat}
+      />
+    </div>
+  );
+};
