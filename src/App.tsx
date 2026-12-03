@@ -620,7 +620,14 @@ export default function App() {
       {viewMode === 'sheet' && (
         <MusicSheetView
           project={project}
-          onBackToTimeline={() => setViewMode('timeline')}
+          activeLayerId={activeLayerId}
+          onChangeNotes={handleChangeNotes}
+          onUpdateLayer={handleUpdateLayer}
+          rulerBeat={rulerBeat}
+          playheadBeat={playheadBeat}
+          isPlaying={isPlaying}
+          onSetRulerBeat={handleSetRulerBeat}
+          onAuditionNote={handleAuditionNote}
         />
       )}
 

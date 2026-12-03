@@ -73,7 +73,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       <div className="flex items-center justify-between gap-3 px-3 sm:px-4 h-12 border-b border-white/[0.06]">
         <div className="flex items-center gap-3 min-w-0">
           <span className="text-sm sm:text-base font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
-            Cadence Studio
+            Music Builder Studio
           </span>
           <span className="hidden md:inline text-slate-600" aria-hidden="true">/</span>
           <button
