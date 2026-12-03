@@ -305,7 +305,7 @@ export const EFFECTS: EffectDefinition[] = [
 ];
 
 export function createDefaultLayerEffects(): LayerEffectsMap {
-  const map = {} as LayerEffectsMap;
+  const map = { custom: {} } as LayerEffectsMap;
   for (const eff of EFFECTS) {
     const paramVals: EffectParamValues = {};
     for (const p of eff.params) {
@@ -323,6 +323,7 @@ export function createDefaultLayer(overrides?: Partial<Layer>): Layer {
     color: overrides?.color ?? LAYER_COLORS[0],
     instrumentId: overrides?.instrumentId ?? 'piano',
     effectId: overrides?.effectId ?? 'none',
+    customEffectId: overrides?.customEffectId,
     effectEnabled: overrides?.effectEnabled ?? true,
     effectParams: overrides?.effectParams ?? createDefaultLayerEffects(),
     volume: overrides?.volume ?? 0.85,
@@ -355,11 +356,20 @@ export function createInitialProject(): ProjectData {
       pointBBeat: 4,
     },
     masterVolume: 0.9,
+    customEffects: [],
     updatedAt: Date.now(),
   };
 }
 
 export function getEffectDefinition(id: EffectId): EffectDefinition {
+  if (id === 'custom') {
+    return {
+      id: 'custom',
+      name: 'Custom Tone Effect',
+      description: 'User-mixed tone processor saved from Tone Mixer.',
+      params: [],
+    };
+  }
   return EFFECTS.find((e) => e.id === id) ?? EFFECTS[0];
 }
 

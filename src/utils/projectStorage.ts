@@ -6,6 +6,7 @@ import {
   SECTION_COLORS,
 } from '../constants/audioCatalog';
 import type { ExportableSongJson, Layer, NoteItem, ProjectData } from '../types/music';
+import { syncToneGraphWithLayers } from './toneGraph';
 
 const STORAGE_KEY = 'cadence_studio_projects_v1';
 const ACTIVE_ID_KEY = 'cadence_studio_active_project_v1';
@@ -89,6 +90,7 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
         color: l.color || LAYER_COLORS[idx % LAYER_COLORS.length],
         instrumentId: l.instrumentId || 'piano',
         effectId: l.effectId || 'none',
+        customEffectId: typeof l.customEffectId === 'string' ? l.customEffectId : undefined,
         effectEnabled: typeof l.effectEnabled === 'boolean' ? l.effectEnabled : true,
         effectParams: l.effectParams ? { ...createDefaultLayerEffects(), ...l.effectParams } : createDefaultLayerEffects(),
         volume: typeof l.volume === 'number' ? l.volume : 0.85,
@@ -133,6 +135,8 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
     pointBBeat: Math.min(bars * beatsPerBar, beatsPerBar * 2),
   };
 
+  const customEffects = Array.isArray(input.customEffects) ? input.customEffects : [];
+
   return {
     id,
     name,
@@ -145,6 +149,8 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
     barFades,
     isolation,
     masterVolume: typeof input.masterVolume === 'number' ? input.masterVolume : 0.9,
+    toneGraph: syncToneGraphWithLayers(input.toneGraph, layers),
+    customEffects,
     updatedAt: Date.now(),
   };
 }
@@ -172,6 +178,12 @@ export function serializeProjectToCleanJson(project: ProjectData, includeStudioM
     base.barFades = project.barFades;
     base.isolation = project.isolation;
     base.masterVolume = project.masterVolume;
+    if (project.toneGraph) {
+      base.toneGraph = project.toneGraph;
+    }
+    if (project.customEffects && project.customEffects.length > 0) {
+      base.customEffects = project.customEffects;
+    }
   }
 
   return JSON.stringify(base, null, 2);

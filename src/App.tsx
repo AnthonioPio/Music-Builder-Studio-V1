@@ -20,6 +20,7 @@ import {
 } from './constants/audioCatalog';
 import type {
   BarFade,
+  CustomToneEffect,
   EffectId,
   InstrumentId,
   IsolationRange,
@@ -27,6 +28,7 @@ import type {
   NoteItem,
   ProjectData,
   Section,
+  ToneGraph,
   ViewMode,
 } from './types/music';
 import {
@@ -36,6 +38,7 @@ import {
   normalizeProject,
   saveAllProjects,
 } from './utils/projectStorage';
+import { appendLayerToToneGraph, syncToneGraphWithLayers } from './utils/toneGraph';
 
 export default function App() {
   const [projects, setProjects] = useState<ProjectData[]>(() => loadSavedProjects());
@@ -176,15 +179,25 @@ export default function App() {
       const layer =
         project.layers.find((l) => l.id === (layerId ?? activeLayerId)) ?? project.layers[0];
       if (!layer) return;
-      void audioEngine.auditionNote(midi, layer, project.masterVolume);
+      void audioEngine.auditionNote(midi, layer, project.masterVolume, 0.45, project);
     },
-    [activeLayerId, project.layers, project.masterVolume],
+    [activeLayerId, project],
   );
 
   // Notes, Layers, Sections, Fades updaters
   const handleChangeNotes = useCallback(
     (updater: (prev: NoteItem[]) => NoteItem[]) => {
       updateProject((p) => ({ ...p, notes: updater(p.notes) }));
+    },
+    [updateProject],
+  );
+
+  const handleChangeToneGraph = useCallback(
+    (updater: (prev: ToneGraph) => ToneGraph) => {
+      updateProject((p) => {
+        const current = syncToneGraphWithLayers(p.toneGraph, p.layers);
+        return { ...p, toneGraph: updater(current) };
+      });
     },
     [updateProject],
   );
@@ -196,16 +209,29 @@ export default function App() {
       name: `Layer ${idx + 1}`,
       color: LAYER_COLORS[idx % LAYER_COLORS.length],
     });
-    updateProject((p) => ({ ...p, layers: [...p.layers, newLayer] }));
+    updateProject((p) => {
+      const nextLayers = [...p.layers, newLayer];
+      return {
+        ...p,
+        layers: nextLayers,
+        toneGraph: appendLayerToToneGraph(p.toneGraph, newLayer, idx, nextLayers),
+      };
+    });
     setActiveLayerId(newLayer.id);
   }, [project.layers.length, updateProject]);
 
   const handleUpdateLayer = useCallback(
     (id: string, patch: Partial<Layer>) => {
-      updateProject((p) => ({
-        ...p,
-        layers: p.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)),
-      }));
+      updateProject((p) => {
+        const nextLayers = p.layers.map((l) => (l.id === id ? { ...l, ...patch } : l));
+        return {
+          ...p,
+          layers: nextLayers,
+          toneGraph: p.toneGraph
+            ? syncToneGraphWithLayers(p.toneGraph, nextLayers)
+            : p.toneGraph,
+        };
+      });
     },
     [updateProject],
   );
@@ -231,11 +257,15 @@ export default function App() {
           layerId: newLayerId,
         }));
 
-      updateProject((p) => ({
-        ...p,
-        layers: [...p.layers, clonedLayer],
-        notes: [...p.notes, ...clonedNotes],
-      }));
+      updateProject((p) => {
+        const nextLayers = [...p.layers, clonedLayer];
+        return {
+          ...p,
+          layers: nextLayers,
+          notes: [...p.notes, ...clonedNotes],
+          toneGraph: appendLayerToToneGraph(p.toneGraph, clonedLayer, idx, nextLayers),
+        };
+      });
       setActiveLayerId(newLayerId);
     },
     [project.layers, project.notes, updateProject],
@@ -250,6 +280,7 @@ export default function App() {
         ...p,
         layers: remaining,
         notes: p.notes.filter((n) => n.layerId !== id),
+        toneGraph: syncToneGraphWithLayers(p.toneGraph, remaining),
       }));
       if (activeLayerId === id) {
         setActiveLayerId(fallbackId);
@@ -391,10 +422,70 @@ export default function App() {
           return {
             ...l,
             effectId,
+            customEffectId: effectId === 'custom' ? l.customEffectId : undefined,
             effectEnabled: enabled,
             effectParams: nextParams,
           };
         }),
+      }));
+    },
+    [updateProject],
+  );
+
+  const handleSaveCustomEffect = useCallback(
+    (effect: CustomToneEffect) => {
+      updateProject((p) => ({
+        ...p,
+        customEffects: [effect, ...(p.customEffects ?? [])],
+      }));
+    },
+    [updateProject],
+  );
+
+  const handleDeleteCustomEffect = useCallback(
+    (customEffectId: string) => {
+      updateProject((p) => ({
+        ...p,
+        customEffects: (p.customEffects ?? []).filter((c) => c.id !== customEffectId),
+        layers: p.layers.map((l) =>
+          l.effectId === 'custom' && l.customEffectId === customEffectId
+            ? { ...l, effectId: 'none', customEffectId: undefined }
+            : l,
+        ),
+        toneGraph: p.toneGraph
+          ? {
+              nodes: p.toneGraph.nodes.filter(
+                (n) => !(n.type === 'customEffect' && n.customEffectId === customEffectId),
+              ),
+              edges: p.toneGraph.edges.filter((e) => {
+                const removedIds = new Set(
+                  p.toneGraph!.nodes
+                    .filter((n) => n.type === 'customEffect' && n.customEffectId === customEffectId)
+                    .map((n) => n.id),
+                );
+                return !removedIds.has(e.fromNodeId) && !removedIds.has(e.toNodeId);
+              }),
+            }
+          : p.toneGraph,
+      }));
+    },
+    [updateProject],
+  );
+
+  const handleApplyCustomEffectToLayer = useCallback(
+    (customEffectId: string, layerId: string, enabled = true) => {
+      updateProject((p) => ({
+        ...p,
+        layers: p.layers.map((l) =>
+          l.id === layerId
+            ? {
+                ...l,
+                effectId: 'custom',
+                customEffectId,
+                effectEnabled: enabled,
+              }
+            : l,
+        ),
       }));
     },
     [updateProject],
@@ -535,7 +626,10 @@ export default function App() {
 
   const activeLayer = project.layers.find((l) => l.id === activeLayerId) ?? project.layers[0];
   const activeEffectLabel = activeLayer
-    ? getEffectDefinition(activeLayer.effectId).name
+    ? activeLayer.effectId === 'custom' && activeLayer.customEffectId
+      ? project.customEffects?.find((c) => c.id === activeLayer.customEffectId)?.name ??
+        'Custom Tone FX'
+      : getEffectDefinition(activeLayer.effectId).name
     : 'No Effect';
   const activeInstrumentLabel = activeLayer
     ? getInstrumentDefinition(activeLayer.instrumentId).name
@@ -585,6 +679,7 @@ export default function App() {
           notes={project.notes}
           onChangeNotes={handleChangeNotes}
           layers={project.layers}
+          customEffects={project.customEffects ?? []}
           activeLayerId={activeLayerId}
           onSelectActiveLayer={setActiveLayerId}
           onAddLayer={handleAddLayer}
@@ -634,7 +729,18 @@ export default function App() {
       {viewMode === 'mixer' && (
         <ToneMixerView
           project={project}
-          onBackToTimeline={() => setViewMode('timeline')}
+          onChangeToneGraph={handleChangeToneGraph}
+          onUpdateLayer={handleUpdateLayer}
+          onChangeMasterVolume={(masterVolume) =>
+            updateProject((p) => ({ ...p, masterVolume }))
+          }
+          onAuditionLayer={(lid) => handleAuditionNote(60, lid)}
+          onSaveCustomEffect={handleSaveCustomEffect}
+          onDeleteCustomEffect={handleDeleteCustomEffect}
+          onApplyCustomEffectToLayer={(cfxId, lid) =>
+            handleApplyCustomEffectToLayer(cfxId, lid, true)
+          }
+          onTogglePlayStop={handleTogglePlayStop}
         />
       )}
 
@@ -643,9 +749,12 @@ export default function App() {
         isOpen={effectsOpen}
         onClose={() => setEffectsOpen(false)}
         layers={project.layers}
+        customEffects={project.customEffects ?? []}
         targetLayerId={modalTargetLayerId}
         onSelectTargetLayer={setModalTargetLayerId}
         onUpdateLayerEffect={handleUpdateLayerEffect}
+        onApplyCustomEffectToLayer={handleApplyCustomEffectToLayer}
+        onDeleteCustomEffect={handleDeleteCustomEffect}
         onAuditionNote={(midi, lid) => handleAuditionNote(midi, lid)}
       />
 
@@ -653,9 +762,14 @@ export default function App() {
         isOpen={instrumentsOpen}
         onClose={() => setInstrumentsOpen(false)}
         layers={project.layers}
+        customEffects={project.customEffects ?? []}
         targetLayerId={modalTargetLayerId}
         onSelectTargetLayer={setModalTargetLayerId}
         onSelectInstrument={handleSelectInstrument}
+        onUpdateLayerEffect={(lid, effId, enabled) =>
+          handleUpdateLayerEffect(lid, effId, enabled)
+        }
+        onApplyCustomEffectToLayer={handleApplyCustomEffectToLayer}
         onAuditionNote={(midi, lid) => handleAuditionNote(midi, lid)}
       />
 

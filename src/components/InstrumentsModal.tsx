@@ -1,15 +1,18 @@
 import React from 'react';
-import { INSTRUMENT_CATEGORIES, INSTRUMENTS } from '../constants/audioCatalog';
-import type { InstrumentId, Layer } from '../types/music';
-import { SvgCheck, SvgClose, SvgInstrument, SvgPlay } from './Icons';
+import { EFFECTS, INSTRUMENT_CATEGORIES, INSTRUMENTS } from '../constants/audioCatalog';
+import type { CustomToneEffect, EffectId, InstrumentId, Layer } from '../types/music';
+import { SvgCheck, SvgClose, SvgEffects, SvgInstrument, SvgPlay } from './Icons';
 
 interface InstrumentsModalProps {
   isOpen: boolean;
   onClose: () => void;
   layers: Layer[];
+  customEffects: CustomToneEffect[];
   targetLayerId: string;
   onSelectTargetLayer: (id: string) => void;
   onSelectInstrument: (layerId: string, instrumentId: InstrumentId) => void;
+  onUpdateLayerEffect: (layerId: string, effectId: EffectId, enabled: boolean) => void;
+  onApplyCustomEffectToLayer: (customEffectId: string, layerId: string, enabled?: boolean) => void;
   onAuditionNote: (midi: number, layerId: string) => void;
 }
 
@@ -17,15 +20,23 @@ export const InstrumentsModal: React.FC<InstrumentsModalProps> = ({
   isOpen,
   onClose,
   layers,
+  customEffects,
   targetLayerId,
   onSelectTargetLayer,
   onSelectInstrument,
+  onUpdateLayerEffect,
+  onApplyCustomEffectToLayer,
   onAuditionNote,
 }) => {
   if (!isOpen) return null;
 
   const layer = layers.find((l) => l.id === targetLayerId) ?? layers[0];
   if (!layer) return null;
+
+  const effectSelectValue =
+    layer.effectId === 'custom' && layer.customEffectId
+      ? `custom:${layer.customEffectId}`
+      : layer.effectId;
 
   return (
     <div
@@ -75,6 +86,69 @@ export const InstrumentsModal: React.FC<InstrumentsModalProps> = ({
             >
               <SvgClose className="w-4 h-4" />
             </button>
+          </div>
+        </div>
+
+        {/* Attached Tone Effect Bar (Custom & Built-in Effects) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#0B0E14]/70 border-b border-white/[0.08] shrink-0">
+          <div className="flex items-center gap-2 text-xs text-slate-300">
+            <SvgEffects className="w-4 h-4 text-sky-400 shrink-0" />
+            <span className="font-medium">Attached Tone Effect:</span>
+          </div>
+
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+            <select
+              value={effectSelectValue}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val.startsWith('custom:')) {
+                  const cfxId = val.slice(7);
+                  onApplyCustomEffectToLayer(cfxId, layer.id, true);
+                } else {
+                  onUpdateLayerEffect(layer.id, val as EffectId, true);
+                }
+                window.setTimeout(() => onAuditionNote(60, layer.id), 25);
+              }}
+              aria-label="Instrument Tone Effect"
+              className="h-9 px-2.5 rounded-lg bg-[#131722] border border-white/[0.1] text-xs text-slate-100 min-w-[190px] max-w-[260px]"
+            >
+              {customEffects.length > 0 && (
+                <optgroup label="Custom Tone Effects (Tone Mixer)">
+                  {customEffects.map((cfx) => (
+                    <option key={cfx.id} value={`custom:${cfx.id}`}>
+                      Custom: {cfx.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              <optgroup label="Built-in Effects">
+                {EFFECTS.map((eff) => (
+                  <option key={eff.id} value={eff.id}>
+                    {eff.name}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={layer.effectEnabled}
+                onChange={(e) => {
+                  if (layer.effectId === 'custom' && layer.customEffectId) {
+                    onApplyCustomEffectToLayer(
+                      layer.customEffectId,
+                      layer.id,
+                      e.target.checked,
+                    );
+                  } else {
+                    onUpdateLayerEffect(layer.id, layer.effectId, e.target.checked);
+                  }
+                }}
+                className="w-4 h-4 accent-amber-500 cursor-pointer"
+              />
+              <span>On</span>
+            </label>
           </div>
         </div>
 

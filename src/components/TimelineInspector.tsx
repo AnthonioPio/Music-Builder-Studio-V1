@@ -8,6 +8,7 @@ import {
 } from '../constants/audioCatalog';
 import type {
   BarFade,
+  CustomToneEffect,
   IsolationRange,
   Layer,
   NoteItem,
@@ -36,6 +37,7 @@ interface TimelineInspectorProps {
   onUpdateSelectedNotes: (patch: Partial<NoteItem>) => void;
   onDeleteSelectedNotes: () => void;
   layers: Layer[];
+  customEffects?: CustomToneEffect[];
   activeLayerId: string;
   onSelectActiveLayer: (id: string) => void;
   onAddLayer: () => void;
@@ -69,6 +71,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
   onUpdateSelectedNotes,
   onDeleteSelectedNotes,
   layers,
+  customEffects = [],
   activeLayerId,
   onSelectActiveLayer,
   onAddLayer,
@@ -427,7 +430,11 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                 <div className="space-y-2.5">
                   {layers.map((layer) => {
                     const isActive = layer.id === activeLayerId;
-                    const effName = EFFECTS.find((e) => e.id === layer.effectId)?.name ?? 'No Effect';
+                    const effName =
+                      layer.effectId === 'custom' && layer.customEffectId
+                        ? customEffects.find((c) => c.id === layer.customEffectId)?.name ??
+                          'Custom FX'
+                        : EFFECTS.find((e) => e.id === layer.effectId)?.name ?? 'No Effect';
 
                     return (
                       <div

@@ -8,6 +8,7 @@ import {
 } from '../constants/audioCatalog';
 import type {
   BarFade,
+  CustomToneEffect,
   IsolationRange,
   Layer,
   NoteItem,
@@ -27,6 +28,7 @@ interface TimelineViewProps {
   notes: NoteItem[];
   onChangeNotes: (updater: (prev: NoteItem[]) => NoteItem[]) => void;
   layers: Layer[];
+  customEffects?: CustomToneEffect[];
   activeLayerId: string;
   onSelectActiveLayer: (id: string) => void;
   onAddLayer: () => void;
@@ -64,6 +66,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   notes,
   onChangeNotes,
   layers,
+  customEffects = [],
   activeLayerId,
   onSelectActiveLayer,
   onAddLayer,
@@ -1447,6 +1450,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         onUpdateSelectedNotes={handleUpdateSelectedNotes}
         onDeleteSelectedNotes={handleDeleteSelected}
         layers={layers}
+        customEffects={customEffects}
         activeLayerId={activeLayerId}
         onSelectActiveLayer={onSelectActiveLayer}
         onAddLayer={onAddLayer}

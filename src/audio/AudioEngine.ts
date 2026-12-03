@@ -2,6 +2,7 @@ import * as Tone from 'tone';
 import { midiToFreq } from '../constants/audioCatalog';
 import type {
   BarFade,
+  CustomToneEffect,
   EffectId,
   EffectParamValues,
   InstrumentId,
@@ -9,6 +10,7 @@ import type {
   NoteItem,
   ProjectData,
 } from '../types/music';
+import { wouldCreateCycle } from '../utils/toneGraph';
 import { encodeWavFromAudioBuffer } from './wavEncoder';
 
 interface NoiseBuffers {
@@ -663,6 +665,146 @@ export function buildEffectChain(
         try {
           osc.stop();
           osc.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+    },
+  };
+}
+
+export function buildCustomEffectChain(
+  ctx: BaseAudioContext,
+  customFx: CustomToneEffect | undefined,
+  enabled: boolean,
+  allCustomEffects: CustomToneEffect[],
+  startOscillators: boolean,
+  oscStartTime = 0,
+  oscStopTime?: number,
+  depth = 0,
+): EffectChainResult {
+  const input = ctx.createGain();
+  const output = ctx.createGain();
+
+  if (!enabled || !customFx || customFx.nodes.length === 0 || depth > 3) {
+    input.connect(output);
+    return { input, output, cleanup: () => {} };
+  }
+
+  const cleanups: Array<() => void> = [];
+  const nodeMap = new Map<string, { input: AudioNode; output: AudioNode }>();
+
+  for (const node of customFx.nodes) {
+    if (node.type === 'effect') {
+      if (!node.enabled) {
+        const pass = ctx.createGain();
+        nodeMap.set(node.id, { input: pass, output: pass });
+      } else {
+        const eff = buildEffectChain(
+          ctx,
+          node.effectId ?? 'none',
+          true,
+          node.effectParams,
+        );
+        nodeMap.set(node.id, { input: eff.input, output: eff.output });
+        cleanups.push(eff.cleanup);
+      }
+    } else if (node.type === 'customEffect') {
+      const nested = allCustomEffects.find((c) => c.id === node.customEffectId);
+      const eff = buildCustomEffectChain(
+        ctx,
+        nested,
+        node.enabled,
+        allCustomEffects,
+        startOscillators,
+        oscStartTime,
+        oscStopTime,
+        depth + 1,
+      );
+      nodeMap.set(node.id, { input: eff.input, output: eff.output });
+      cleanups.push(eff.cleanup);
+    } else if (node.type === 'gain') {
+      const g = ctx.createGain();
+      g.gain.value = node.enabled ? (node.gain ?? 1) : 0;
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = Math.max(-1, Math.min(1, node.pan ?? 0));
+      g.connect(pan);
+      nodeMap.set(node.id, { input: g, output: pan });
+    } else if (node.type === 'oscillator') {
+      const g = ctx.createGain();
+      g.gain.value = node.enabled ? (node.gain ?? 0.12) : 0;
+      if (startOscillators && node.enabled) {
+        const osc = ctx.createOscillator();
+        osc.type = node.waveform ?? 'sine';
+        osc.frequency.value = Math.max(20, Math.min(12000, node.frequency ?? 220));
+        osc.connect(g);
+        osc.start(oscStartTime);
+        if (oscStopTime !== undefined) {
+          osc.stop(oscStopTime);
+        }
+        cleanups.push(() => {
+          try {
+            osc.stop();
+            osc.disconnect();
+          } catch {
+            // ignore
+          }
+        });
+      }
+      nodeMap.set(node.id, { input: g, output: g });
+    }
+  }
+
+  const appliedEdges: Array<{ fromNodeId: string; toNodeId: string }> = [];
+  for (const edge of customFx.edges) {
+    const src = nodeMap.get(edge.fromNodeId);
+    const dst = nodeMap.get(edge.toNodeId);
+    if (!src || !dst) continue;
+    if (
+      wouldCreateCycle(
+        appliedEdges.map((e, i) => ({ ...e, id: String(i) })),
+        edge.fromNodeId,
+        edge.toNodeId,
+      )
+    ) {
+      continue;
+    }
+    src.output.connect(dst.input);
+    appliedEdges.push({ fromNodeId: edge.fromNodeId, toNodeId: edge.toNodeId });
+  }
+
+  let hasInputRoute = false;
+  for (const inId of customFx.inputNodeIds) {
+    const dst = nodeMap.get(inId);
+    if (dst) {
+      input.connect(dst.input);
+      hasInputRoute = true;
+    }
+  }
+  if (!hasInputRoute) {
+    input.connect(output);
+  }
+
+  let hasOutputRoute = false;
+  for (const outId of customFx.outputNodeIds) {
+    const src = nodeMap.get(outId);
+    if (src) {
+      src.output.connect(output);
+      hasOutputRoute = true;
+    }
+  }
+  if (!hasOutputRoute) {
+    input.connect(output);
+  }
+
+  return {
+    input,
+    output,
+    cleanup: () => {
+      for (const fn of cleanups) fn();
+      for (const pair of nodeMap.values()) {
+        try {
+          pair.output.disconnect();
         } catch {
           // ignore
         }
@@ -1433,6 +1575,8 @@ export class StudioAudioEngine {
 
   private activeSessionMaster: GainNode | null = null;
   private activeLayerNodes = new Map<string, { gain: GainNode; effect: EffectChainResult }>();
+  private activeGraphCleanups: Array<() => void> = [];
+  private activeLayerInputs = new Map<string, AudioNode>();
   private onBeatUpdate: ((beat: number) => void) | null = null;
   private onPlaybackStop: ((resetBeat: number) => void) | null = null;
 
@@ -1476,6 +1620,7 @@ export class StudioAudioEngine {
     layer: Layer,
     masterVolume: number,
     durationSec = 0.45,
+    projectOverride?: ProjectData,
   ): Promise<void> {
     if (this.isPausedForExport) return;
     const ctx = await this.ensureContext();
@@ -1485,14 +1630,86 @@ export class StudioAudioEngine {
     master.gain.value = masterVolume;
     master.connect(ctx.destination);
 
+    const graphProj = projectOverride ?? this.projectSnapshot;
+    if (graphProj?.toneGraph && graphProj.toneGraph.nodes.length > 0) {
+      const built = this.buildGraphOnContext(
+        ctx,
+        graphProj,
+        master,
+        true,
+        now,
+        now + durationSec + 0.4,
+      );
+      const targetInput = built.layerInputs.get(layer.id);
+      if (targetInput) {
+        scheduleInstrumentNote(ctx, targetInput, layer.instrumentId, midi, now, durationSec, 0.85);
+        window.setTimeout(() => {
+          built.cleanup();
+          master.disconnect();
+        }, (durationSec + 2.2) * 1000);
+        return;
+      }
+      built.cleanup();
+    }
+
     const layerGain = ctx.createGain();
     layerGain.gain.value = layer.muted ? 0 : layer.volume;
     layerGain.connect(master);
 
-    const eff = buildEffectChain(ctx, layer.effectId, layer.effectEnabled, layer.effectParams[layer.effectId]);
+    const eff =
+      layer.effectId === 'custom' && layer.effectEnabled && layer.customEffectId
+        ? buildCustomEffectChain(
+            ctx,
+            graphProj?.customEffects?.find((c) => c.id === layer.customEffectId),
+            true,
+            graphProj?.customEffects ?? [],
+            true,
+            now,
+            now + durationSec + 0.4,
+          )
+        : buildEffectChain(
+            ctx,
+            layer.effectId,
+            layer.effectEnabled,
+            layer.effectParams[layer.effectId],
+          );
     eff.output.connect(layerGain);
 
     scheduleInstrumentNote(ctx, eff.input, layer.instrumentId, midi, now, durationSec, 0.85);
+
+    window.setTimeout(() => {
+      eff.cleanup();
+      master.disconnect();
+    }, (durationSec + 2.2) * 1000);
+  }
+
+  public async auditionToneMix(
+    midi: number,
+    instrumentId: InstrumentId,
+    customFx: CustomToneEffect | undefined,
+    project: ProjectData,
+    durationSec = 0.65,
+  ): Promise<void> {
+    if (this.isPausedForExport) return;
+    const ctx = await this.ensureContext();
+    const now = ctx.currentTime + 0.005;
+
+    const master = ctx.createGain();
+    master.gain.value = project.masterVolume;
+    master.connect(ctx.destination);
+
+    const eff = buildCustomEffectChain(
+      ctx,
+      customFx,
+      true,
+      project.customEffects ?? [],
+      true,
+      now,
+      now + durationSec + 0.35,
+    );
+    eff.output.connect(master);
+
+    scheduleInstrumentNote(ctx, eff.input, instrumentId, midi, now, durationSec, 0.85);
 
     window.setTimeout(() => {
       eff.cleanup();
@@ -1595,6 +1812,174 @@ export class StudioAudioEngine {
     this.scheduledNoteIds.clear();
   }
 
+  private buildGraphOnContext(
+    ctx: BaseAudioContext,
+    project: ProjectData,
+    masterGain: GainNode,
+    startOscillators: boolean,
+    oscStartTime = 0,
+    oscStopTime?: number,
+  ): { layerInputs: Map<string, AudioNode>; cleanup: () => void } {
+    const graph = project.toneGraph;
+    const layerInputs = new Map<string, AudioNode>();
+    const cleanups: Array<() => void> = [];
+    const layerMap = new Map(project.layers.map((l) => [l.id, l]));
+
+    if (!graph || graph.nodes.length === 0) {
+      return { layerInputs, cleanup: () => {} };
+    }
+
+    const audioNodes = new Map<string, { input: AudioNode; output: AudioNode }>();
+    const customEffects = project.customEffects ?? [];
+
+    for (const node of graph.nodes) {
+      if (node.type === 'master') {
+        audioNodes.set(node.id, { input: masterGain, output: masterGain });
+      } else if (node.type === 'layerSource') {
+        const layer = node.layerId ? layerMap.get(node.layerId) : undefined;
+        const g = ctx.createGain();
+        g.gain.value =
+          !node.enabled || !layer || layer.muted ? 0 : layer.volume;
+
+        let entryNode: AudioNode = g;
+        if (layer && layer.effectEnabled) {
+          if (layer.effectId === 'custom' && layer.customEffectId) {
+            const customFx = customEffects.find((c) => c.id === layer.customEffectId);
+            if (customFx) {
+              const builtCustom = buildCustomEffectChain(
+                ctx,
+                customFx,
+                true,
+                customEffects,
+                startOscillators,
+                oscStartTime,
+                oscStopTime,
+              );
+              builtCustom.output.connect(g);
+              cleanups.push(builtCustom.cleanup);
+              entryNode = builtCustom.input;
+            }
+          } else if (layer.effectId !== 'none') {
+            const hasMatchingGraphEffect = graph.edges.some((e) => {
+              if (e.fromNodeId !== node.id) return false;
+              const target = graph.nodes.find((tn) => tn.id === e.toNodeId);
+              return target?.type === 'effect' && target.effectId === layer.effectId;
+            });
+            if (!hasMatchingGraphEffect) {
+              const eff = buildEffectChain(
+                ctx,
+                layer.effectId,
+                true,
+                layer.effectParams[layer.effectId],
+              );
+              eff.output.connect(g);
+              cleanups.push(eff.cleanup);
+              entryNode = eff.input;
+            }
+          }
+        }
+
+        audioNodes.set(node.id, { input: entryNode, output: g });
+
+        if (node.layerId) {
+          const existing = layerInputs.get(node.layerId);
+          if (!existing) {
+            layerInputs.set(node.layerId, entryNode);
+          } else {
+            const splitter = ctx.createGain();
+            splitter.connect(existing);
+            splitter.connect(entryNode);
+            layerInputs.set(node.layerId, splitter);
+          }
+        }
+      } else if (node.type === 'effect') {
+        if (!node.enabled) {
+          const pass = ctx.createGain();
+          audioNodes.set(node.id, { input: pass, output: pass });
+        } else {
+          const eff = buildEffectChain(
+            ctx,
+            node.effectId ?? 'none',
+            true,
+            node.effectParams,
+          );
+          audioNodes.set(node.id, { input: eff.input, output: eff.output });
+          cleanups.push(eff.cleanup);
+        }
+      } else if (node.type === 'customEffect') {
+        const customFx = customEffects.find((c) => c.id === node.customEffectId);
+        const eff = buildCustomEffectChain(
+          ctx,
+          customFx,
+          node.enabled,
+          customEffects,
+          startOscillators,
+          oscStartTime,
+          oscStopTime,
+        );
+        audioNodes.set(node.id, { input: eff.input, output: eff.output });
+        cleanups.push(eff.cleanup);
+      } else if (node.type === 'gain') {
+        const g = ctx.createGain();
+        g.gain.value = node.enabled ? (node.gain ?? 1) : 0;
+        const pan = ctx.createStereoPanner();
+        pan.pan.value = Math.max(-1, Math.min(1, node.pan ?? 0));
+        g.connect(pan);
+        audioNodes.set(node.id, { input: g, output: pan });
+      } else if (node.type === 'oscillator') {
+        const g = ctx.createGain();
+        g.gain.value = node.enabled ? (node.gain ?? 0.12) : 0;
+        if (startOscillators && node.enabled) {
+          const osc = ctx.createOscillator();
+          osc.type = node.waveform ?? 'sine';
+          osc.frequency.value = Math.max(20, Math.min(12000, node.frequency ?? 220));
+          osc.connect(g);
+          osc.start(oscStartTime);
+          if (oscStopTime !== undefined) {
+            osc.stop(oscStopTime);
+          }
+          cleanups.push(() => {
+            try {
+              osc.stop();
+              osc.disconnect();
+            } catch {
+              // ignore
+            }
+          });
+        }
+        audioNodes.set(node.id, { input: g, output: g });
+      }
+    }
+
+    // Wire non-cyclic edges
+    const appliedEdges: Array<{ fromNodeId: string; toNodeId: string }> = [];
+    for (const edge of graph.edges) {
+      const src = audioNodes.get(edge.fromNodeId);
+      const dst = audioNodes.get(edge.toNodeId);
+      if (!src || !dst) continue;
+      if (wouldCreateCycle(appliedEdges.map((e, i) => ({ ...e, id: String(i) })), edge.fromNodeId, edge.toNodeId)) {
+        continue;
+      }
+      src.output.connect(dst.input);
+      appliedEdges.push({ fromNodeId: edge.fromNodeId, toNodeId: edge.toNodeId });
+    }
+
+    return {
+      layerInputs,
+      cleanup: () => {
+        for (const fn of cleanups) fn();
+        for (const pair of audioNodes.values()) {
+          if (pair.output === masterGain) continue;
+          try {
+            pair.output.disconnect();
+          } catch {
+            // ignore
+          }
+        }
+      },
+    };
+  }
+
   private rebuildSessionGraph(ctx: AudioContext, project: ProjectData): void {
     this.teardownSessionGraph();
     const master = ctx.createGain();
@@ -1602,17 +1987,46 @@ export class StudioAudioEngine {
     master.connect(ctx.destination);
     this.activeSessionMaster = master;
 
+    if (project.toneGraph && project.toneGraph.nodes.length > 0) {
+      const built = this.buildGraphOnContext(ctx, project, master, true, ctx.currentTime + 0.02);
+      this.activeLayerInputs = built.layerInputs;
+      this.activeGraphCleanups.push(built.cleanup);
+      return;
+    }
+
     for (const layer of project.layers) {
       const lg = ctx.createGain();
       lg.gain.value = layer.muted ? 0 : layer.volume;
       lg.connect(master);
-      const eff = buildEffectChain(ctx, layer.effectId, layer.effectEnabled, layer.effectParams[layer.effectId]);
+      const eff =
+        layer.effectId === 'custom' && layer.effectEnabled && layer.customEffectId
+          ? buildCustomEffectChain(
+              ctx,
+              project.customEffects?.find((c) => c.id === layer.customEffectId),
+              true,
+              project.customEffects ?? [],
+              true,
+              ctx.currentTime + 0.02,
+            )
+          : buildEffectChain(
+              ctx,
+              layer.effectId,
+              layer.effectEnabled,
+              layer.effectParams[layer.effectId],
+            );
       eff.output.connect(lg);
       this.activeLayerNodes.set(layer.id, { gain: lg, effect: eff });
+      this.activeLayerInputs.set(layer.id, eff.input);
     }
   }
 
   private teardownSessionGraph(): void {
+    for (const fn of this.activeGraphCleanups) {
+      fn();
+    }
+    this.activeGraphCleanups = [];
+    this.activeLayerInputs.clear();
+
     for (const { effect, gain } of this.activeLayerNodes.values()) {
       effect.cleanup();
       try {
@@ -1675,12 +2089,12 @@ export class StudioAudioEngine {
         const layer = layerMap.get(note.layerId) ?? proj.layers[0];
         if (!layer || layer.muted) continue;
 
-        let targetNode = this.activeLayerNodes.get(layer.id);
-        if (!targetNode) {
+        let targetInput = this.activeLayerInputs.get(layer.id);
+        if (!targetInput) {
           this.rebuildSessionGraph(this.ctx, proj);
-          targetNode = this.activeLayerNodes.get(layer.id);
+          targetInput = this.activeLayerInputs.get(layer.id);
         }
-        if (!targetNode) continue;
+        if (!targetInput) continue;
 
         const noteStartTime = this.lastAnchorTime + (note.startBeat - this.lastAnchorBeat) * secPerBeat;
         if (noteStartTime < this.ctx.currentTime - 0.05) continue;
@@ -1691,7 +2105,7 @@ export class StudioAudioEngine {
 
         scheduleInstrumentNote(
           this.ctx,
-          targetNode.effect.input,
+          targetInput,
           layer.instrumentId,
           note.midi,
           Math.max(this.ctx.currentTime, noteStartTime),
@@ -1747,19 +2161,47 @@ export class StudioAudioEngine {
 
       onProgress(30);
 
+      const offlineLayerInputs = new Map<string, AudioNode>();
+      let graphCleanup: (() => void) | null = null;
       const layerChains = new Map<string, { gain: GainNode; effect: EffectChainResult }>();
-      for (const layer of project.layers) {
-        const lg = offlineCtx.createGain();
-        lg.gain.value = layer.muted ? 0 : layer.volume;
-        lg.connect(masterGain);
-        const eff = buildEffectChain(
+
+      if (project.toneGraph && project.toneGraph.nodes.length > 0) {
+        const built = this.buildGraphOnContext(
           offlineCtx,
-          layer.effectId,
-          layer.effectEnabled,
-          layer.effectParams[layer.effectId],
+          project,
+          masterGain,
+          true,
+          0,
+          activeBeats * secPerBeat,
         );
-        eff.output.connect(lg);
-        layerChains.set(layer.id, { gain: lg, effect: eff });
+        built.layerInputs.forEach((node, lid) => offlineLayerInputs.set(lid, node));
+        graphCleanup = built.cleanup;
+      } else {
+        for (const layer of project.layers) {
+          const lg = offlineCtx.createGain();
+          lg.gain.value = layer.muted ? 0 : layer.volume;
+          lg.connect(masterGain);
+          const eff =
+            layer.effectId === 'custom' && layer.effectEnabled && layer.customEffectId
+              ? buildCustomEffectChain(
+                  offlineCtx,
+                  project.customEffects?.find((c) => c.id === layer.customEffectId),
+                  true,
+                  project.customEffects ?? [],
+                  true,
+                  0,
+                  activeBeats * secPerBeat,
+                )
+              : buildEffectChain(
+                  offlineCtx,
+                  layer.effectId,
+                  layer.effectEnabled,
+                  layer.effectParams[layer.effectId],
+                );
+          eff.output.connect(lg);
+          layerChains.set(layer.id, { gain: lg, effect: eff });
+          offlineLayerInputs.set(layer.id, eff.input);
+        }
       }
 
       const layerMap = new Map(project.layers.map((l) => [l.id, l]));
@@ -1771,8 +2213,8 @@ export class StudioAudioEngine {
         const note = filteredNotes[i];
         const layer = layerMap.get(note.layerId) ?? project.layers[0];
         if (!layer || layer.muted) continue;
-        const chain = layerChains.get(layer.id);
-        if (!chain) continue;
+        const targetInput = offlineLayerInputs.get(layer.id);
+        if (!targetInput) continue;
 
         const startSec = (note.startBeat - rangeStart) * secPerBeat;
         const clampedEndBeat = Math.min(note.startBeat + note.duration, rangeEnd);
@@ -1780,7 +2222,7 @@ export class StudioAudioEngine {
 
         scheduleInstrumentNote(
           offlineCtx,
-          chain.effect.input,
+          targetInput,
           layer.instrumentId,
           note.midi,
           startSec,
@@ -1793,6 +2235,7 @@ export class StudioAudioEngine {
       const renderedBuffer = await offlineCtx.startRendering();
       onProgress(85);
 
+      if (graphCleanup) graphCleanup();
       for (const { effect } of layerChains.values()) {
         effect.cleanup();
       }

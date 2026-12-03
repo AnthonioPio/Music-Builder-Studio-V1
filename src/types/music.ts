@@ -37,6 +37,7 @@ export type InstrumentId =
 
 export type EffectId =
   | 'none'
+  | 'custom'
   | 'eq'
   | 'compressor'
   | 'reverb'
@@ -101,6 +102,7 @@ export interface Layer {
   color: string;
   instrumentId: InstrumentId;
   effectId: EffectId;
+  customEffectId?: string;
   effectEnabled: boolean;
   effectParams: LayerEffectsMap;
   volume: number;
@@ -130,6 +132,62 @@ export interface IsolationRange {
   pointBBeat: number;
 }
 
+export type MixerTool = 'select' | 'erase' | 'pan';
+
+export type ToneGraphNodeType =
+  | 'layerSource'
+  | 'effect'
+  | 'customEffect'
+  | 'gain'
+  | 'oscillator'
+  | 'master';
+
+export type OscillatorWave = 'sine' | 'triangle' | 'sawtooth' | 'square';
+
+export interface ToneGraphNode {
+  id: string;
+  type: ToneGraphNodeType;
+  label: string;
+  x: number;
+  y: number;
+  enabled: boolean;
+  // layerSource
+  layerId?: string;
+  // effect
+  effectId?: EffectId;
+  effectParams?: EffectParamValues;
+  // customEffect
+  customEffectId?: string;
+  // gain
+  gain?: number;
+  pan?: number;
+  // oscillator
+  waveform?: OscillatorWave;
+  frequency?: number;
+}
+
+export interface ToneGraphEdge {
+  id: string;
+  fromNodeId: string;
+  toNodeId: string;
+}
+
+export interface ToneGraph {
+  nodes: ToneGraphNode[];
+  edges: ToneGraphEdge[];
+}
+
+export interface CustomToneEffect {
+  id: string;
+  name: string;
+  description?: string;
+  nodes: ToneGraphNode[];
+  edges: ToneGraphEdge[];
+  inputNodeIds: string[];
+  outputNodeIds: string[];
+  createdAt: number;
+}
+
 export interface ProjectData {
   id: string;
   name: string;
@@ -142,6 +200,8 @@ export interface ProjectData {
   barFades: BarFade[];
   isolation: IsolationRange;
   masterVolume: number;
+  toneGraph?: ToneGraph;
+  customEffects?: CustomToneEffect[];
   updatedAt?: number;
 }
 
@@ -157,4 +217,6 @@ export interface ExportableSongJson {
   barFades?: BarFade[];
   isolation?: IsolationRange;
   masterVolume?: number;
+  toneGraph?: ToneGraph;
+  customEffects?: CustomToneEffect[];
 }
