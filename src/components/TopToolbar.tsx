@@ -42,6 +42,112 @@ interface TopToolbarProps {
   isExporting: boolean;
 }
 
+interface ToolbarNumberFieldProps {
+  label: string;
+  ariaLabel: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  allowDecimal?: boolean;
+  widthClass: string;
+  valueColorClass?: string;
+  onCommit: (next: number) => void;
+}
+
+const ToolbarNumberField: React.FC<ToolbarNumberFieldProps> = ({
+  label,
+  ariaLabel,
+  value,
+  min,
+  max,
+  step = 1,
+  allowDecimal = false,
+  widthClass,
+  valueColorClass = 'text-slate-100',
+  onCommit,
+}) => {
+  const [draft, setDraft] = React.useState<string>(() => String(value));
+  const focusedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!focusedRef.current) {
+      setDraft(String(value));
+    }
+  }, [value]);
+
+  const clampValue = (num: number): number => {
+    const clamped = Math.max(min, Math.min(max, num));
+    return allowDecimal ? Math.round(clamped * 100) / 100 : Math.round(clamped);
+  };
+
+  const commitDraft = (raw: string) => {
+    const parsed = allowDecimal ? parseFloat(raw) : parseInt(raw, 10);
+    if (Number.isNaN(parsed)) {
+      setDraft(String(value));
+      return;
+    }
+    const next = clampValue(parsed);
+    setDraft(String(next));
+    if (next !== value) {
+      onCommit(next);
+    }
+  };
+
+  return (
+    <label className="flex items-center gap-1.5 bg-[#0B0E14] border border-white/[0.08] focus-within:border-amber-500/70 rounded-lg px-2.5 h-[40px] shrink-0">
+      <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">
+        {label}
+      </span>
+      <input
+        type="text"
+        inputMode={allowDecimal ? 'decimal' : 'numeric'}
+        value={draft}
+        aria-label={ariaLabel}
+        onFocus={(e) => {
+          focusedRef.current = true;
+          e.currentTarget.select();
+        }}
+        onChange={(e) => {
+          const raw = e.target.value;
+          setDraft(raw);
+          const parsed = allowDecimal ? parseFloat(raw) : parseInt(raw, 10);
+          if (!Number.isNaN(parsed) && parsed >= min && parsed <= max) {
+            const normalized = allowDecimal
+              ? Math.round(parsed * 100) / 100
+              : Math.round(parsed);
+            onCommit(normalized);
+          }
+        }}
+        onBlur={() => {
+          focusedRef.current = false;
+          commitDraft(draft);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            focusedRef.current = false;
+            commitDraft(draft);
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape') {
+            focusedRef.current = false;
+            setDraft(String(value));
+            e.currentTarget.blur();
+          } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            const delta = (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 5 : 1);
+            const current = allowDecimal ? parseFloat(draft) : parseInt(draft, 10);
+            const base = Number.isNaN(current) ? value : current;
+            const next = clampValue(base + delta);
+            setDraft(String(next));
+            onCommit(next);
+          }
+        }}
+        className={`${widthClass} bg-transparent text-xs font-mono-tabular ${valueColorClass} text-right focus:outline-none select-text`}
+      />
+    </label>
+  );
+};
+
 export const TopToolbar: React.FC<TopToolbarProps> = ({
   projectName,
   viewMode,
@@ -208,56 +314,40 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
         {/* Song Timing Inputs: Bars, BPM, Beats/Bar */}
         <div className="flex items-center gap-2 shrink-0 pr-2 border-r border-white/[0.08]">
-          <label className="flex items-center gap-1.5 bg-[#0B0E14] border border-white/[0.08] rounded-lg px-2.5 h-[40px] shrink-0">
-            <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">Bars</span>
-            <input
-              type="number"
-              min={1}
-              max={256}
-              step={0.5}
-              value={bars}
-              onChange={(e) => {
-                const v = parseFloat(e.target.value);
-                if (!Number.isNaN(v) && v >= 1 && v <= 256) onChangeBars(v);
-              }}
-              aria-label="Number of bars"
-              className="w-12 bg-transparent text-xs font-mono-tabular text-slate-100 text-right focus:outline-none"
-            />
-          </label>
+          <ToolbarNumberField
+            label="Bars"
+            ariaLabel="Number of bars"
+            value={bars}
+            min={1}
+            max={256}
+            step={0.5}
+            allowDecimal
+            widthClass="w-11"
+            onCommit={onChangeBars}
+          />
 
-          <label className="flex items-center gap-1.5 bg-[#0B0E14] border border-white/[0.08] rounded-lg px-2.5 h-[40px] shrink-0">
-            <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">BPM</span>
-            <input
-              type="number"
-              min={20}
-              max={320}
-              step={1}
-              value={bpm}
-              onChange={(e) => {
-                const v = parseInt(e.target.value, 10);
-                if (!Number.isNaN(v) && v >= 20 && v <= 320) onChangeBpm(v);
-              }}
-              aria-label="Tempo BPM"
-              className="w-11 bg-transparent text-xs font-mono-tabular text-amber-300 text-right focus:outline-none"
-            />
-          </label>
+          <ToolbarNumberField
+            label="BPM"
+            ariaLabel="Tempo BPM"
+            value={bpm}
+            min={20}
+            max={320}
+            step={1}
+            widthClass="w-11"
+            valueColorClass="text-amber-300"
+            onCommit={onChangeBpm}
+          />
 
-          <label className="flex items-center gap-1.5 bg-[#0B0E14] border border-white/[0.08] rounded-lg px-2.5 h-[40px] shrink-0">
-            <span className="text-[11px] font-medium text-slate-400 whitespace-nowrap">Beats/Bar</span>
-            <input
-              type="number"
-              min={1}
-              max={16}
-              step={1}
-              value={beatsPerBar}
-              onChange={(e) => {
-                const v = parseInt(e.target.value, 10);
-                if (!Number.isNaN(v) && v >= 1 && v <= 16) onChangeBeatsPerBar(v);
-              }}
-              aria-label="Beats per bar"
-              className="w-9 bg-transparent text-xs font-mono-tabular text-slate-100 text-right focus:outline-none"
-            />
-          </label>
+          <ToolbarNumberField
+            label="Beats/Bar"
+            ariaLabel="Beats per bar"
+            value={beatsPerBar}
+            min={1}
+            max={16}
+            step={1}
+            widthClass="w-8"
+            onCommit={onChangeBeatsPerBar}
+          />
         </div>
 
         {/* File, Export, Projects & Clear */}

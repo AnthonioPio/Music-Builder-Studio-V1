@@ -1601,6 +1601,19 @@ export class StudioAudioEngine {
   }
 
   public updateLiveProject(project: ProjectData, loop: boolean): void {
+    if (
+      this.isPlaying &&
+      this.ctx &&
+      this.projectSnapshot &&
+      this.projectSnapshot.bpm !== project.bpm
+    ) {
+      const now = this.ctx.currentTime;
+      const elapsed = Math.max(0, now - this.lastAnchorTime);
+      const prevSecPerBeat = 60 / this.projectSnapshot.bpm;
+      this.lastAnchorBeat = this.lastAnchorBeat + elapsed / prevSecPerBeat;
+      this.lastAnchorTime = now;
+    }
+
     this.projectSnapshot = project;
     this.loopEnabled = loop;
     if (this.activeSessionMaster && this.ctx) {
