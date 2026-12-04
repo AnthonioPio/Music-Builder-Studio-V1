@@ -165,6 +165,161 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     [notes, selectedIds],
   );
 
+  // Compute non-overlapping vertical sub-lanes per MIDI pitch so overlapping notes remain distinguishable
+  const { noteLaneMap, sortedRenderNotes } = useMemo(() => {
+    const visible = notes.filter((n) => !layerMap.get(n.layerId)?.hidden);
+    const layerOrder = new Map(layers.map((l, idx) => [l.id, idx]));
+
+    const byMidi = new Map<number, NoteItem[]>();
+    for (const n of visible) {
+      const arr = byMidi.get(n.midi);
+      if (arr) arr.push(n);
+      else byMidi.set(n.midi, [n]);
+    }
+
+    const laneMap = new Map<
+      string,
+      { laneIndex: number; laneCount: number; isSameLayerOverlap: boolean }
+    >();
+    const EPS = 1e-4;
+
+    for (const rowNotes of byMidi.values()) {
+      if (rowNotes.length === 1) {
+        laneMap.set(rowNotes[0].id, {
+          laneIndex: 0,
+          laneCount: 1,
+          isSameLayerOverlap: false,
+        });
+        continue;
+      }
+
+      const sorted = [...rowNotes].sort((a, b) => {
+        if (Math.abs(a.startBeat - b.startBeat) > EPS) return a.startBeat - b.startBeat;
+        const la = layerOrder.get(a.layerId) ?? 0;
+        const lb = layerOrder.get(b.layerId) ?? 0;
+        if (la !== lb) return la - lb;
+        if (Math.abs(b.duration - a.duration) > EPS) return b.duration - a.duration;
+        return a.id.localeCompare(b.id);
+      });
+
+      const flushCluster = (items: NoteItem[]) => {
+        if (items.length <= 1) {
+          for (const item of items) {
+            laneMap.set(item.id, {
+              laneIndex: 0,
+              laneCount: 1,
+              isSameLayerOverlap: false,
+            });
+          }
+          return;
+        }
+
+        const laneEnds: number[] = [];
+        const assigned: Array<{ note: NoteItem; lane: number }> = [];
+
+        for (const item of items) {
+          let chosen = -1;
+          for (let l = 0; l < laneEnds.length; l++) {
+            if (laneEnds[l] <= item.startBeat + EPS) {
+              chosen = l;
+              break;
+            }
+          }
+          if (chosen === -1) {
+            chosen = laneEnds.length;
+            laneEnds.push(item.startBeat + item.duration);
+          } else {
+            laneEnds[chosen] = item.startBeat + item.duration;
+          }
+          assigned.push({ note: item, lane: chosen });
+        }
+
+        const laneCount = laneEnds.length;
+        const layerCounts = new Map<string, number>();
+        for (const item of items) {
+          layerCounts.set(item.layerId, (layerCounts.get(item.layerId) ?? 0) + 1);
+        }
+
+        for (const { note, lane } of assigned) {
+          laneMap.set(note.id, {
+            laneIndex: lane,
+            laneCount,
+            isSameLayerOverlap: (layerCounts.get(note.layerId) ?? 0) > 1,
+          });
+        }
+      };
+
+      let cluster: NoteItem[] = [];
+      let clusterMaxEnd = -Infinity;
+
+      for (const item of sorted) {
+        if (cluster.length === 0 || item.startBeat < clusterMaxEnd - EPS) {
+          cluster.push(item);
+          clusterMaxEnd = Math.max(clusterMaxEnd, item.startBeat + item.duration);
+        } else {
+          flushCluster(cluster);
+          cluster = [item];
+          clusterMaxEnd = item.startBeat + item.duration;
+        }
+      }
+      flushCluster(cluster);
+    }
+
+    const renderOrder = [...visible].sort((a, b) => {
+      const aSel = selectedIds.has(a.id) ? 1 : 0;
+      const bSel = selectedIds.has(b.id) ? 1 : 0;
+      if (aSel !== bSel) return aSel - bSel;
+      const aAct = a.layerId === activeLayerId ? 1 : 0;
+      const bAct = b.layerId === activeLayerId ? 1 : 0;
+      if (aAct !== bAct) return aAct - bAct;
+      return (layerOrder.get(a.layerId) ?? 0) - (layerOrder.get(b.layerId) ?? 0);
+    });
+
+    return { noteLaneMap: laneMap, sortedRenderNotes: renderOrder };
+  }, [notes, layers, layerMap, selectedIds, activeLayerId]);
+
+  const getNoteVisualRect = useCallback(
+    (note: NoteItem) => {
+      const row = MAX_MIDI - note.midi;
+      const rowTop = row * ROW_HEIGHT - scrollY;
+      const x = note.startBeat * beatWidth - scrollX;
+      const w = Math.max(8, note.duration * beatWidth - 1.5);
+
+      const laneInfo = noteLaneMap.get(note.id);
+      const laneCount = laneInfo?.laneCount ?? 1;
+      const laneIndex = laneInfo?.laneIndex ?? 0;
+
+      if (laneCount <= 1) {
+        return {
+          x,
+          y: rowTop + 2,
+          w,
+          h: ROW_HEIGHT - 4,
+          laneIndex: 0,
+          laneCount: 1,
+          isSameLayerOverlap: false,
+        };
+      }
+
+      const padY = 1.5;
+      const gap = laneCount === 2 ? 2 : 1.5;
+      const usableH = ROW_HEIGHT - padY * 2;
+      const laneH = Math.max(4, (usableH - gap * (laneCount - 1)) / laneCount);
+      const y = rowTop + padY + laneIndex * (laneH + gap);
+
+      return {
+        x,
+        y,
+        w,
+        h: laneH,
+        laneIndex,
+        laneCount,
+        isSameLayerOverlap: laneInfo?.isSameLayerOverlap ?? false,
+      };
+    },
+    [beatWidth, noteLaneMap, scrollX, scrollY],
+  );
+
   // Measure workspace viewport
   useEffect(() => {
     const el = containerRef.current;
@@ -707,34 +862,66 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       }
     }
 
-    // 5. Render Notes (skip hidden layers)
-    for (const note of notes) {
+    // 5. Render Notes (sub-laned when overlapping on same pitch)
+    for (const note of sortedRenderNotes) {
       const layer = layerMap.get(note.layerId);
       if (layer?.hidden) continue;
 
       const row = MAX_MIDI - note.midi;
       if (row < startRow - 1 || row > endRow + 1) continue;
 
-      const x = note.startBeat * beatWidth - scrollX;
-      const w = Math.max(8, note.duration * beatWidth - 1);
+      const { x, y, w, h, laneIndex, laneCount, isSameLayerOverlap } =
+        getNoteVisualRect(note);
       if (x + w < 0 || x > width) continue;
 
-      const y = row * ROW_HEIGHT - scrollY + 2;
-      const h = ROW_HEIGHT - 4;
       const isSelected = selectedIds.has(note.id);
+      const isActiveLayerNote = note.layerId === activeLayerId;
       const baseColor = layer?.color ?? '#F59E0B';
+      const radius = h >= 10 ? 4 : h >= 6 ? 2.5 : 1.5;
 
       ctx.save();
-      ctx.globalAlpha = layer?.muted ? 0.35 : 0.45 + note.velocity * 0.55;
+      ctx.globalAlpha = layer?.muted ? 0.38 : 0.72 + note.velocity * 0.28;
       ctx.fillStyle = baseColor;
       ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 4);
+      ctx.roundRect(x, y, w, h, radius);
       ctx.fill();
 
+      // Subtle shade alternation when same-layer notes overlap on the same pitch
+      if (laneCount > 1 && isSameLayerOverlap && laneIndex % 2 === 1) {
+        ctx.fillStyle = 'rgba(11, 14, 20, 0.24)';
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, radius);
+        ctx.fill();
+      }
+
+      // Crisp dark separator border so adjacent & overlapping notes never bleed together
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#0B0E14';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, radius);
+      ctx.stroke();
+
+      // Active-layer crisp inner rim when sharing a pitch with another note
+      if (laneCount > 1 && isActiveLayerNote && !isSelected) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(x + 0.75, y + 0.75, Math.max(2, w - 1.5), Math.max(2, h - 1.5), Math.max(1, radius - 0.5));
+        ctx.stroke();
+      }
+
       // Highlight top edge
-      ctx.globalAlpha = layer?.muted ? 0.3 : 0.9;
-      ctx.fillStyle = 'rgba(255,255,255,0.22)';
-      ctx.fillRect(x + 2, y + 1, Math.max(2, w - 4), 2);
+      if (h >= 7) {
+        ctx.globalAlpha = layer?.muted ? 0.25 : 0.85;
+        ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        ctx.fillRect(x + 2, y + 1, Math.max(2, w - 4), h >= 12 ? 2 : 1);
+      }
+
+      // Bright onset cap on left edge so note attacks are always clear
+      ctx.globalAlpha = layer?.muted ? 0.35 : 0.75;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(x + 1.25, y + 1.25, Math.min(2.5, Math.max(1.5, w - 3)), Math.max(2, h - 2.5));
 
       // Selected outline & resize grip
       if (isSelected) {
@@ -742,20 +929,22 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         ctx.strokeStyle = '#FFFFFF';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.roundRect(x, y, w, h, 4);
+        ctx.roundRect(x, y, w, h, radius);
         ctx.stroke();
 
         ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(x + w - 4, y + 3, 2.5, h - 6);
+        ctx.fillRect(x + w - 4, y + Math.min(3, h * 0.2), 2.5, Math.max(2, h - Math.min(6, h * 0.4)));
       }
 
-      // Note label when wide enough
-      if (w >= 34) {
+      // Note label when wide & tall enough
+      if (w >= 34 && h >= 8) {
         ctx.globalAlpha = layer?.muted ? 0.5 : 0.95;
         ctx.fillStyle = '#0B0E14';
-        ctx.font = '700 10px "JetBrains Mono", monospace';
+        ctx.font = h >= 12
+          ? '700 10px "JetBrains Mono", monospace'
+          : '700 8px "JetBrains Mono", monospace';
         ctx.textBaseline = 'middle';
-        ctx.fillText(midiToNoteName(note.midi), x + 5, y + h / 2);
+        ctx.fillText(midiToNoteName(note.midi), x + 6, y + h / 2 + 0.5);
       }
       ctx.restore();
     }
@@ -785,9 +974,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       ctx.stroke();
     }
   }, [
+    activeLayerId,
     barFades,
     beatWidth,
     beatsPerBar,
+    getNoteVisualRect,
     hoverCell.beat,
     hoverCell.midi,
     isPlaying,
@@ -795,40 +986,51 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     labelWidth,
     layerMap,
     marquee,
-    notes,
     playheadBeat,
     rulerBeat,
     scrollX,
     scrollY,
     selectedIds,
+    sortedRenderNotes,
     totalBeats,
     viewportSize.height,
     viewportSize.width,
   ]);
 
-  // Hit test helper for visible (non-hidden) notes
+  // Hit test helper aligned with sub-lane visual rectangles
   const findVisibleNoteAt = useCallback(
     (canvasX: number, canvasY: number): { note: NoteItem; onResizeEdge: boolean } | null => {
-      const beat = (scrollX + canvasX) / beatWidth;
       const row = Math.floor((scrollY + canvasY) / ROW_HEIGHT);
       const midi = MAX_MIDI - row;
 
-      // Reverse iterate so topmost rendered note wins
-      for (let i = notes.length - 1; i >= 0; i--) {
-        const n = notes[i];
-        if (n.midi !== midi) continue;
-        const layer = layerMap.get(n.layerId);
-        if (layer?.hidden) continue;
+      let closestGapCandidate: { note: NoteItem; dist: number; onResizeEdge: boolean } | null = null;
 
-        if (beat >= n.startBeat && beat <= n.startBeat + n.duration) {
-          const noteRightPx = (n.startBeat + n.duration) * beatWidth - scrollX;
-          const onResizeEdge = canvasX >= noteRightPx - 12 && noteRightPx - (n.startBeat * beatWidth - scrollX) >= 16;
+      // Reverse iterate sortedRenderNotes so topmost rendered note wins
+      for (let i = sortedRenderNotes.length - 1; i >= 0; i--) {
+        const n = sortedRenderNotes[i];
+        if (n.midi !== midi) continue;
+
+        const rect = getNoteVisualRect(n);
+        if (canvasX < rect.x - 1 || canvasX > rect.x + rect.w + 2) continue;
+
+        const onResizeEdge = canvasX >= rect.x + rect.w - 12 && rect.w >= 16;
+
+        if (canvasY >= rect.y - 0.5 && canvasY <= rect.y + rect.h + 0.5) {
           return { note: n, onResizeEdge };
         }
+
+        const centerY = rect.y + rect.h / 2;
+        const dist = Math.abs(canvasY - centerY);
+        if (!closestGapCandidate || dist < closestGapCandidate.dist) {
+          closestGapCandidate = { note: n, dist, onResizeEdge };
+        }
       }
-      return null;
+
+      return closestGapCandidate
+        ? { note: closestGapCandidate.note, onResizeEdge: closestGapCandidate.onResizeEdge }
+        : null;
     },
-    [beatWidth, layerMap, notes, scrollX, scrollY],
+    [getNoteVisualRect, scrollY, sortedRenderNotes],
   );
 
   // Ruler Pointer Dragging (Ruler position or Point A / B handle)
@@ -1212,19 +1414,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const minY = Math.min(marquee.y1, marquee.y2);
       const maxY = Math.max(marquee.y1, marquee.y2);
 
-      const minBeat = (scrollX + minX) / beatWidth;
-      const maxBeat = (scrollX + maxX) / beatWidth;
-      const topRow = Math.floor((scrollY + minY) / ROW_HEIGHT);
-      const botRow = Math.floor((scrollY + maxY) / ROW_HEIGHT);
-      const topMidi = MAX_MIDI - topRow;
-      const botMidi = MAX_MIDI - botRow;
-
-      const matchedIds = notes
+      const matchedIds = sortedRenderNotes
         .filter((n) => {
-          if (layerMap.get(n.layerId)?.hidden) return false;
-          const overlapsBeat = n.startBeat + n.duration >= minBeat && n.startBeat <= maxBeat;
-          const overlapsPitch = n.midi <= topMidi && n.midi >= botMidi;
-          return overlapsBeat && overlapsPitch;
+          const rect = getNoteVisualRect(n);
+          const overlapsX = rect.x + rect.w >= minX && rect.x <= maxX;
+          const overlapsY = rect.y + rect.h >= minY && rect.y <= maxY;
+          return overlapsX && overlapsY;
         })
         .map((n) => n.id);
 

@@ -856,15 +856,39 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                               const { bottomLineStep, middleLineStep, topLineStep } =
                                 getStaffReferenceStep(clefKey);
 
-                              const placements = cNotes.map((n) => ({
-                                note: n,
-                                ...midiToStaffPlacement(n.midi, clefMode, keyFifths),
-                              }));
+                              const placements = cNotes
+                                .map((n) => ({
+                                  note: n,
+                                  ...midiToStaffPlacement(n.midi, clefMode, keyFifths),
+                                }))
+                                .sort((a, b) => a.diatonicStep - b.diatonicStep || a.note.midi - b.note.midi);
 
                               const avgStep =
                                 placements.reduce((s, p) => s + p.diatonicStep, 0) /
                                 placements.length;
                               const stemUp = avgStep <= middleLineStep;
+
+                              const noteOffsets: number[] = [];
+                              const stepOccupiedBase = new Set<number>();
+                              const unisonCountAtStep = new Map<number, number>();
+                              for (let idx = 0; idx < placements.length; idx++) {
+                                const step = placements[idx].diatonicStep;
+                                const unisonIdx = unisonCountAtStep.get(step) ?? 0;
+                                unisonCountAtStep.set(step, unisonIdx + 1);
+                                if (unisonIdx > 0) {
+                                  noteOffsets.push((stemUp ? 1 : -1) * unisonIdx * 11.5);
+                                } else if (
+                                  stepOccupiedBase.has(step - 1) ||
+                                  stepOccupiedBase.has(step + 1)
+                                ) {
+                                  noteOffsets.push(stemUp ? 10.5 : -10.5);
+                                } else {
+                                  stepOccupiedBase.add(step);
+                                  noteOffsets.push(0);
+                                }
+                              }
+                              const minOffset = Math.min(0, ...noteOffsets);
+                              let accSlot = 0;
 
                               const glyph = classifyDuration(
                                 Math.max(...cNotes.map((n) => n.duration)),
@@ -919,15 +943,10 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
 
                                   {placements.map((p, idx) => {
                                     const ny = stepToY(p.diatonicStep, clefKey, staffTop);
-                                    const prevP = idx > 0 ? placements[idx - 1] : null;
-                                    const hasSecondCollision =
-                                      prevP &&
-                                      Math.abs(p.diatonicStep - prevP.diatonicStep) <= 1;
-                                    const nx = hasSecondCollision
-                                      ? stemUp
-                                        ? baseX + 10.5
-                                        : baseX - 10.5
-                                      : baseX;
+                                    const nx = baseX + noteOffsets[idx];
+                                    const accX = p.accidental
+                                      ? baseX + minOffset - 13 - accSlot++ * 9.5
+                                      : 0;
 
                                     const isSelected = p.note.id === selectedNoteId;
 
@@ -968,7 +987,7 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                                         {p.accidental && (
                                           <AccidentalSvg
                                             type={p.accidental}
-                                            x={nx - 13}
+                                            x={accX}
                                             y={ny}
                                             color={palette.ink}
                                           />
@@ -994,8 +1013,14 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                                           ry={4.1}
                                           transform={`rotate(-18 ${nx} ${ny})`}
                                           fill={glyph.hollow ? palette.bg : palette.ink}
-                                          stroke={isSelected ? palette.selectRing : palette.ink}
-                                          strokeWidth={glyph.hollow ? 2 : 1}
+                                          stroke={
+                                            isSelected
+                                              ? palette.selectRing
+                                              : glyph.hollow
+                                                ? palette.ink
+                                                : palette.bg
+                                          }
+                                          strokeWidth={glyph.hollow ? 2 : 1.1}
                                         />
 
                                         {glyph.dotted && (
