@@ -684,11 +684,19 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                       )}
 
                       {sectionHere && (
-                        <g>
+                        <g opacity={sectionHere.enabled === false ? 0.45 : 1}>
                           <rect
                             x={barX + 18}
                             y={trebleTopY - 25}
-                            width={Math.min(barWidth - 20, sectionHere.name.length * 7 + 12)}
+                            width={Math.min(
+                              barWidth - 20,
+                              (sectionHere.enabled === false
+                                ? `${sectionHere.name} (Off)`
+                                : sectionHere.name
+                              ).length *
+                                6.8 +
+                                12,
+                            )}
                             height={15}
                             rx={3}
                             fill={palette.sectionBg}
@@ -701,7 +709,9 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                             fontWeight="700"
                             fontFamily="Plus Jakarta Sans, sans-serif"
                           >
-                            {sectionHere.name}
+                            {sectionHere.enabled === false
+                              ? `${sectionHere.name} (Off)`
+                              : sectionHere.name}
                           </text>
                         </g>
                       )}

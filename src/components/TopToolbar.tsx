@@ -3,10 +3,8 @@ import type { ViewMode } from '../types/music';
 import {
   SvgClear,
   SvgEffects,
-  SvgExportWav,
   SvgFolder,
   SvgInstrument,
-  SvgJson,
   SvgLoop,
   SvgMixerView,
   SvgPlay,
@@ -35,8 +33,6 @@ interface TopToolbarProps {
   activeInstrumentLabel: string;
   onOpenEffects: () => void;
   onOpenInstruments: () => void;
-  onOpenJson: () => void;
-  onExportWav: () => void;
   onOpenProjects: () => void;
   onClearAll: () => void;
   isExporting: boolean;
@@ -167,8 +163,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   activeInstrumentLabel,
   onOpenEffects,
   onOpenInstruments,
-  onOpenJson,
-  onExportWav,
   onOpenProjects,
   onClearAll,
   isExporting,
@@ -350,34 +344,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           />
         </div>
 
-        {/* File, Export, Projects & Clear */}
+        {/* Projects & Clear */}
         <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-          <button
-            type="button"
-            onClick={onOpenJson}
-            className="min-h-[40px] px-2.5 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.08] text-slate-200 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            title="Import / Export JSON"
-          >
-            <SvgJson className="w-4 h-4 text-slate-300" />
-            <span>JSON</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onExportWav}
-            disabled={isExporting}
-            className="min-h-[40px] px-2.5 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.08] text-slate-200 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-50"
-            title="Export WAV Audio"
-          >
-            <SvgExportWav className="w-4 h-4 text-emerald-400" />
-            <span>Export WAV</span>
-          </button>
-
           <button
             type="button"
             onClick={onOpenProjects}
             className="min-h-[40px] px-2.5 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.08] text-slate-200 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-            title="Project Manager"
+            title="Project Manager (Projects, JSON Import/Export, WAV Export)"
           >
             <SvgFolder className="w-4 h-4 text-amber-400" />
             <span>Projects</span>

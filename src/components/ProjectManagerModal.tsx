@@ -1,6 +1,14 @@
 import React, { useState } from 'react';
 import type { ProjectData } from '../types/music';
-import { SvgClear, SvgClose, SvgCopy, SvgFolder, SvgPlus } from './Icons';
+import {
+  SvgClear,
+  SvgClose,
+  SvgCopy,
+  SvgExportWav,
+  SvgFolder,
+  SvgJson,
+  SvgPlus,
+} from './Icons';
 
 interface ProjectManagerModalProps {
   isOpen: boolean;
@@ -12,6 +20,9 @@ interface ProjectManagerModalProps {
   onRenameProject: (id: string, name: string) => void;
   onDuplicateProject: (id: string) => void;
   onDeleteProject: (id: string) => void;
+  onOpenJson: () => void;
+  onExportWav: () => void;
+  isExporting?: boolean;
 }
 
 export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
@@ -24,6 +35,9 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
   onRenameProject,
   onDuplicateProject,
   onDeleteProject,
+  onOpenJson,
+  onExportWav,
+  isExporting = false,
 }) => {
   const [newName, setNewName] = useState('');
 
@@ -59,6 +73,33 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
           >
             <SvgClose className="w-4 h-4" />
           </button>
+        </div>
+
+        {/* Active Project Import / Export Tools */}
+        <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0E121B] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <span className="text-[11px] font-medium text-slate-400">
+            Active Project File &amp; Audio
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenJson}
+              className="h-9 px-3 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.08] text-slate-200 flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors"
+            >
+              <SvgJson className="w-4 h-4 text-slate-300" />
+              <span>JSON Import / Export</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onExportWav}
+              disabled={isExporting}
+              className="h-9 px-3 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-emerald-500/30 text-emerald-300 flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50"
+            >
+              <SvgExportWav className="w-4 h-4 text-emerald-400" />
+              <span>Export WAV</span>
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleCreate} className="p-4 border-b border-white/[0.08] flex gap-2 shrink-0">

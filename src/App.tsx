@@ -301,6 +301,8 @@ export default function App() {
         barFrom: from,
         barTo: to,
         color: SECTION_COLORS[idx % SECTION_COLORS.length],
+        enabled: true,
+        volume: 1,
       };
       updateProject((p) => ({ ...p, sections: [...p.sections, newSec] }));
     },
@@ -342,6 +344,8 @@ export default function App() {
         barFrom: targetBar,
         barTo: targetBar + spanBars,
         color: SECTION_COLORS[project.sections.length % SECTION_COLORS.length],
+        enabled: sec.enabled ?? true,
+        volume: sec.volume ?? 1,
       };
 
       const requiredBars = Math.max(project.bars, copiedSec.barTo);
@@ -664,8 +668,6 @@ export default function App() {
           setModalTargetLayerId(activeLayerId);
           setInstrumentsOpen(true);
         }}
-        onOpenJson={() => setJsonOpen(true)}
-        onExportWav={() => void handleExportWav()}
         onOpenProjects={() => setProjectsOpen(true)}
         onClearAll={() => setClearConfirmOpen(true)}
         isExporting={wavStatus === 'rendering'}
@@ -790,6 +792,12 @@ export default function App() {
         onRenameProject={handleRenameProject}
         onDuplicateProject={handleDuplicateProject}
         onDeleteProject={handleDeleteProject}
+        onOpenJson={() => {
+          setProjectsOpen(false);
+          setJsonOpen(true);
+        }}
+        onExportWav={() => void handleExportWav()}
+        isExporting={wavStatus === 'rendering'}
       />
 
       <WavExportModal
@@ -799,6 +807,7 @@ export default function App() {
         errorMessage={wavError}
         downloadUrl={wavUrl}
         fileName={safeWavFileName}
+        activeLayerNames={project.layers.filter((l) => !l.muted && !l.hidden).map((l) => l.name)}
         onClose={handleCloseWavModal}
       />
 

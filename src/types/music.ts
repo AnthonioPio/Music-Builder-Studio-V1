@@ -4,59 +4,11 @@ export type TimelineTool = 'draw' | 'move' | 'erase' | 'select' | 'pan';
 
 export type SelectSubMode = 'replace' | 'add' | 'subtract';
 
-export type InstrumentCategory =
-  | 'Keyboard'
-  | 'Strings'
-  | 'Wind & Brass'
-  | 'Electronic Instruments';
+export type InstrumentCategory = string;
 
-export type InstrumentId =
-  | 'piano'
-  | 'electric_piano'
-  | 'synthesizer'
-  | 'organ'
-  | 'acoustic_guitar'
-  | 'electric_guitar'
-  | 'bass_guitar'
-  | 'violin'
-  | 'cello'
-  | 'harp'
-  | 'flute'
-  | 'saxophone'
-  | 'trumpet'
-  | 'trombone'
-  | 'clarinet'
-  | 'oboe'
-  | 'synth_lead'
-  | 'synth_pad'
-  | 'synth_bass'
-  | 'pluck_synth'
-  | 'arpeggiator'
-  | 'sampler'
-  | 'drum_sampler';
+export type InstrumentId = string;
 
-export type EffectId =
-  | 'none'
-  | 'custom'
-  | 'eq'
-  | 'compressor'
-  | 'reverb'
-  | 'delay'
-  | 'saturation'
-  | 'distortion'
-  | 'limiter'
-  | 'gate'
-  | 'chorus'
-  | 'flanger'
-  | 'phaser'
-  | 'tremolo'
-  | 'vibrato'
-  | 'stereoImager'
-  | 'deEsser'
-  | 'filter'
-  | 'pitchShifter'
-  | 'transientShaper'
-  | 'bitcrusher';
+export type EffectId = string;
 
 export interface EffectParamSchema {
   key: string;
@@ -85,7 +37,7 @@ export interface InstrumentDefinition {
 
 export type EffectParamValues = Record<string, number | boolean>;
 
-export type LayerEffectsMap = Record<EffectId, EffectParamValues>;
+export type LayerEffectsMap = Record<string, EffectParamValues>;
 
 export interface NoteItem {
   id: string;
@@ -116,6 +68,8 @@ export interface Section {
   barFrom: number;
   barTo: number;
   color: string;
+  enabled?: boolean;
+  volume?: number;
 }
 
 export interface BarFade {

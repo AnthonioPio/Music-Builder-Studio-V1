@@ -640,15 +640,23 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                     sections.map((sec) => {
                       const defaultCopyDest = Math.min(maxFadeBar, sec.barTo + 1);
                       const destBar = copyTargetBars[sec.id] ?? defaultCopyDest;
+                      const isEnabled = sec.enabled !== false;
+                      const sectionVolume = typeof sec.volume === 'number' ? sec.volume : 1;
 
                       return (
                         <div
                           key={sec.id}
-                          className="bg-[#0B0E14] rounded-xl p-3 border border-white/[0.07] space-y-2.5"
+                          className={`bg-[#0B0E14] rounded-xl p-3 border space-y-2.5 transition-opacity ${
+                            isEnabled
+                              ? 'border-white/[0.07]'
+                              : 'border-white/[0.04] opacity-70'
+                          }`}
                         >
                           <div className="flex items-center gap-2">
                             <span
-                              className="w-3 h-3 rounded-sm shrink-0"
+                              className={`w-3 h-3 rounded-sm shrink-0 transition-opacity ${
+                                isEnabled ? 'opacity-100' : 'opacity-35'
+                              }`}
                               style={{ backgroundColor: sec.color }}
                             />
                             <input
@@ -656,8 +664,23 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                               value={sec.name}
                               onChange={(e) => onUpdateSection(sec.id, { name: e.target.value })}
                               aria-label="Section name"
-                              className="flex-1 min-w-0 h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-medium text-slate-100"
+                              className={`flex-1 min-w-0 h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-medium ${
+                                isEnabled ? 'text-slate-100' : 'text-slate-400 line-through'
+                              }`}
                             />
+                            <button
+                              type="button"
+                              onClick={() => onUpdateSection(sec.id, { enabled: !isEnabled })}
+                              aria-pressed={isEnabled}
+                              title={isEnabled ? 'Disable section playback' : 'Enable section playback'}
+                              className={`h-8 px-2 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors shrink-0 ${
+                                isEnabled
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                                  : 'bg-[#1A202E] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {isEnabled ? 'On' : 'Off'}
+                            </button>
                             <button
                               type="button"
                               onClick={() => onJumpToBar(sec.barFrom)}
@@ -707,6 +730,27 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                                 className="w-full h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100"
                               />
                             </label>
+                          </div>
+
+                          <div className="space-y-1 pt-1 border-t border-white/[0.06]">
+                            <div className="flex items-center justify-between text-[11px]">
+                              <span className="text-slate-400">Section Volume</span>
+                              <span className="font-mono-tabular text-amber-300">
+                                {Math.round(sectionVolume * 100)}%
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={1.5}
+                              step={0.01}
+                              value={sectionVolume}
+                              aria-label={`${sec.name} volume`}
+                              onChange={(e) =>
+                                onUpdateSection(sec.id, { volume: parseFloat(e.target.value) })
+                              }
+                              className="w-full accent-amber-500 cursor-pointer"
+                            />
                           </div>
 
                           <div className="flex items-center gap-2 pt-1 border-t border-white/[0.06]">

@@ -8,6 +8,7 @@ interface WavExportModalProps {
   errorMessage: string | null;
   downloadUrl: string | null;
   fileName: string;
+  activeLayerNames?: string[];
   onClose: () => void;
 }
 
@@ -18,6 +19,7 @@ export const WavExportModal: React.FC<WavExportModalProps> = ({
   errorMessage,
   downloadUrl,
   fileName,
+  activeLayerNames = [],
   onClose,
 }) => {
   if (!isOpen) return null;
@@ -47,10 +49,23 @@ export const WavExportModal: React.FC<WavExportModalProps> = ({
           )}
         </div>
 
+        <div className="p-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.07] text-[11px] text-slate-300">
+          {activeLayerNames.length > 0 ? (
+            <span>
+              Active layers ({activeLayerNames.length}):{' '}
+              <span className="text-emerald-300 font-medium">{activeLayerNames.join(', ')}</span>
+            </span>
+          ) : (
+            <span className="text-amber-300">
+              No active layers (all layers are muted or hidden) — exported WAV will be silent.
+            </span>
+          )}
+        </div>
+
         {status === 'rendering' && (
           <div className="space-y-3">
             <p className="text-xs text-slate-300 leading-relaxed">
-              Rendering studio audio to 16-bit PCM WAV. Playback and live auditioning are paused until rendering completes.
+              Rendering active layers to 16-bit PCM WAV. Playback and live auditioning are paused until rendering completes.
             </p>
             <div className="w-full h-2.5 rounded-full bg-[#0B0E14] overflow-hidden border border-white/[0.06]">
               <div
@@ -67,7 +82,7 @@ export const WavExportModal: React.FC<WavExportModalProps> = ({
         {status === 'done' && downloadUrl && (
           <div className="space-y-4">
             <p className="text-xs text-slate-300">
-              Your WAV audio render is ready.
+              Your WAV audio render of the active layers is ready.
             </p>
             <div className="flex items-center justify-end gap-2">
               <button
