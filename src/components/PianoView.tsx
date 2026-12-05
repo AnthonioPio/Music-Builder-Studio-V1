@@ -25,7 +25,7 @@ interface PianoViewProps {
   onTogglePlayStop: () => void;
 }
 
-type RangePreset = 'auto' | '3oct' | '5oct' | '7oct';
+type RangePreset = 'auto' | '3oct' | '4oct' | '5oct' | '6oct' | '7oct';
 
 interface PianoKeyGeometry {
   midi: number;
@@ -200,7 +200,9 @@ export const PianoView: React.FC<PianoViewProps> = ({
   // Compute keyboard MIDI bounds
   const [minMidi, maxMidi] = useMemo<[number, number]>(() => {
     if (rangePreset === '3oct') return [48, 83]; // C3 - B5
+    if (rangePreset === '4oct') return [36, 83]; // C2 - B5
     if (rangePreset === '5oct') return [36, 95]; // C2 - B6
+    if (rangePreset === '6oct') return [24, 95]; // C1 - B6
     if (rangePreset === '7oct') return [MIN_MIDI, MAX_MIDI]; // C1 - B7
 
     // Auto fit: at least C3 (48) .. B5 (83), expanding by whole octaves to fit all playable notes
@@ -687,7 +689,9 @@ export const PianoView: React.FC<PianoViewProps> = ({
                 Auto Fit ({midiToNoteName(minMidi)}–{midiToNoteName(maxMidi)})
               </option>
               <option value="3oct" className="bg-[#131722]">3 Octaves (C3–B5)</option>
+              <option value="4oct" className="bg-[#131722]">4 Octaves (C2–B5)</option>
               <option value="5oct" className="bg-[#131722]">5 Octaves (C2–B6)</option>
+              <option value="6oct" className="bg-[#131722]">6 Octaves (C1–B6)</option>
               <option value="7oct" className="bg-[#131722]">Full 7 Oct (C1–B7)</option>
             </select>
           </label>
