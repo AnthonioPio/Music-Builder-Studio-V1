@@ -75,7 +75,7 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
           id: typeof n.id === 'string' && n.id ? n.id : makeId('n'),
           midi: Math.max(24, Math.min(107, Math.round(n.midi))),
           startBeat: Math.max(0, Number(n.startBeat)),
-          duration: Math.max(0.125, Number(n.duration) || 1),
+          duration: Math.max(0.03125, Number(n.duration) || 1),
           velocity: Math.max(0.05, Math.min(1, Number(n.velocity) || 0.85)),
           layerId: typeof n.layerId === 'string' && n.layerId ? n.layerId : 'layer_main',
         }))
@@ -172,8 +172,8 @@ export function serializeProjectToCleanJson(project: ProjectData, includeStudioM
     notes: project.notes.map((n) => ({
       id: n.id,
       midi: n.midi,
-      startBeat: Number(n.startBeat.toFixed(4)),
-      duration: Number(n.duration.toFixed(4)),
+      startBeat: Number(n.startBeat.toFixed(5)),
+      duration: Number(n.duration.toFixed(5)),
       velocity: Number(n.velocity.toFixed(3)),
       layerId: n.layerId,
     })),

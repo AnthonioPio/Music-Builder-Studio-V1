@@ -248,8 +248,8 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                           disabled={allSelectedLocked}
                           min={0}
                           max={bars * beatsPerBar}
-                          step={0.25}
-                          value={Number(primaryNote.startBeat.toFixed(3))}
+                          step={0.03125}
+                          value={Number(primaryNote.startBeat.toFixed(5))}
                           onChange={(e) => {
                             const v = parseFloat(e.target.value);
                             if (!Number.isNaN(v) && v >= 0) {
@@ -265,13 +265,13 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                         <input
                           type="number"
                           disabled={allSelectedLocked}
-                          min={0.125}
+                          min={0.03125}
                           max={64}
-                          step={0.25}
-                          value={Number(primaryNote.duration.toFixed(3))}
+                          step={0.03125}
+                          value={Number(primaryNote.duration.toFixed(5))}
                           onChange={(e) => {
                             const v = parseFloat(e.target.value);
-                            if (!Number.isNaN(v) && v >= 0.125) {
+                            if (!Number.isNaN(v) && v >= 0.03125) {
                               onUpdateSelectedNotes({ duration: v });
                             }
                           }}
@@ -366,8 +366,8 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                         type="number"
                         min={0}
                         max={bars * beatsPerBar}
-                        step={0.5}
-                        value={Number(isolation.pointABeat.toFixed(2))}
+                        step={0.03125}
+                        value={Number(isolation.pointABeat.toFixed(5))}
                         onChange={(e) => {
                           const v = parseFloat(e.target.value);
                           if (!Number.isNaN(v) && v >= 0) {
@@ -378,7 +378,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                       />
                       <button
                         type="button"
-                        onClick={() => onUpdateIsolation({ pointABeat: Number(rulerBeat.toFixed(2)) })}
+                        onClick={() => onUpdateIsolation({ pointABeat: Number(rulerBeat.toFixed(5)) })}
                         className="w-full h-8 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-sky-300 border border-white/[0.06] cursor-pointer"
                       >
                         Set A to Ruler
@@ -389,10 +389,10 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                       <label className="text-[11px] text-sky-300 block">Point B (Beat)</label>
                       <input
                         type="number"
-                        min={0.5}
+                        min={0.03125}
                         max={bars * beatsPerBar}
-                        step={0.5}
-                        value={Number(isolation.pointBBeat.toFixed(2))}
+                        step={0.03125}
+                        value={Number(isolation.pointBBeat.toFixed(5))}
                         onChange={(e) => {
                           const v = parseFloat(e.target.value);
                           if (!Number.isNaN(v) && v > 0) {
@@ -403,7 +403,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                       />
                       <button
                         type="button"
-                        onClick={() => onUpdateIsolation({ pointBBeat: Number(rulerBeat.toFixed(2)) })}
+                        onClick={() => onUpdateIsolation({ pointBBeat: Number(rulerBeat.toFixed(5)) })}
                         className="w-full h-8 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-sky-300 border border-white/[0.06] cursor-pointer"
                       >
                         Set B to Ruler

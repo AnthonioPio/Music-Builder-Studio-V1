@@ -187,6 +187,7 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
               { val: 1, label: '1/4', title: 'Quarter Note' },
               { val: 0.5, label: '1/8', title: 'Eighth Note' },
               { val: 0.25, label: '1/16', title: 'Sixteenth Note' },
+              { val: 0.125, label: '1/32', title: 'Thirty-Second Note' },
             ] as Array<{ val: NoteDurationValue; label: string; title: string }>
           ).map((d) => (
             <button
@@ -360,7 +361,7 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
           </span>
           <span className="text-slate-500" aria-hidden="true">·</span>
           <span className="font-mono-tabular text-slate-300 whitespace-nowrap">
-            Beat {Number(selectedNote.startBeat.toFixed(2))} ({selectedNote.duration}b)
+            Beat {Number(selectedNote.startBeat.toFixed(5))} ({Number(selectedNote.duration.toFixed(5))}b)
           </span>
           {selectedNoteLocked && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-semibold">

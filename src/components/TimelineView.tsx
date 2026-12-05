@@ -71,6 +71,15 @@ const RULER_HEIGHT = 48;
 const ROW_HEIGHT = 22;
 const LABEL_WIDTH_DESKTOP = 74;
 const LABEL_WIDTH_MOBILE = 58;
+const MIN_BEAT_STEP = 0.03125;
+const SNAP_STEPS: Array<{ value: number; label: string }> = [
+  { value: 1, label: '1 Bt' },
+  { value: 0.5, label: '1/2' },
+  { value: 0.25, label: '1/4' },
+  { value: 0.125, label: '1/8' },
+  { value: 0.0625, label: '1/16' },
+  { value: 0.03125, label: '1/32' },
+];
 
 export const TimelineView: React.FC<TimelineViewProps> = ({
   bars,
@@ -229,7 +238,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const row = MAX_MIDI - note.midi;
       const rowTop = row * ROW_HEIGHT - scrollY;
       const x = note.startBeat * beatWidth - scrollX;
-      const w = Math.max(8, note.duration * beatWidth - 1.5);
+      const rawW = note.duration * beatWidth;
+      const w = Math.max(3, rawW - (rawW > 6 ? 1.5 : 0.5));
 
       return {
         x,
@@ -266,7 +276,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const snapBeat = useCallback(
     (rawBeat: number) => {
       const snapped = Math.round(rawBeat / snapStep) * snapStep;
-      return Math.max(0, Math.min(totalBeats - snapStep, Number(snapped.toFixed(4))));
+      return Math.max(0, Math.min(totalBeats - snapStep, Number(snapped.toFixed(5))));
     },
     [snapStep, totalBeats],
   );
@@ -276,7 +286,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const gridW = Math.max(100, viewportSize.width - labelWidth);
       const anchorX = anchorCanvasX ?? gridW / 2;
       const beatAtAnchor = (scrollX + anchorX) / beatWidth;
-      const nextBeatWidth = Math.max(16, Math.min(180, beatWidth * factor));
+      const nextBeatWidth = Math.max(16, Math.min(640, beatWidth * factor));
       const nextScrollX = beatAtAnchor * nextBeatWidth - anchorX;
       setBeatWidth(nextBeatWidth);
       setScrollX(Math.max(0, nextScrollX));
@@ -302,7 +312,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       .map((c) => ({
         ...c,
         id: makeId('n'),
-        startBeat: Math.max(0, Math.min(totalBeats - 0.125, baseBeat + c.startBeat)),
+        startBeat: Math.max(
+          0,
+          Math.min(totalBeats - MIN_BEAT_STEP, Number((baseBeat + c.startBeat).toFixed(5))),
+        ),
       }))
       .filter(
         (n) =>
@@ -770,8 +783,30 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       ctx.lineTo(x + 0.5, height);
       ctx.stroke();
 
-      // Sub-beat divisions when zoomed in
-      if (beatWidth >= 42 && b < totalBeats) {
+      // Sub-beat divisions down to active snapStep when zoomed in enough
+      if (b < totalBeats && snapStep < 1) {
+        const stepsPerBeat = Math.round(1 / snapStep);
+        let drawDivisions = stepsPerBeat;
+        while (drawDivisions > 1 && beatWidth / drawDivisions < 6) {
+          drawDivisions = Math.floor(drawDivisions / 2);
+        }
+        if (drawDivisions > 1) {
+          for (let s = 1; s < drawDivisions; s++) {
+            const subX = x + (s / drawDivisions) * beatWidth;
+            const isHalf = drawDivisions >= 2 && s === drawDivisions / 2;
+            const isQuarter = drawDivisions >= 4 && s % (drawDivisions / 4) === 0;
+            ctx.strokeStyle = isHalf
+              ? 'rgba(255, 255, 255, 0.055)'
+              : isQuarter
+                ? 'rgba(255, 255, 255, 0.035)'
+                : 'rgba(255, 255, 255, 0.022)';
+            ctx.beginPath();
+            ctx.moveTo(subX + 0.5, 0);
+            ctx.lineTo(subX + 0.5, height);
+            ctx.stroke();
+          }
+        }
+      } else if (beatWidth >= 42 && b < totalBeats) {
         const subX = x + beatWidth * 0.5;
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.025)';
         ctx.beginPath();
@@ -993,6 +1028,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     scrollY,
     sections,
     selectedIds,
+    snapStep,
     sortedRenderNotes,
     totalBeats,
     viewportSize.height,
@@ -1021,7 +1057,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         if (canvasX < rect.x - 1 || canvasX > rect.x + rect.w + 2) continue;
         if (canvasY < rect.y - 2 || canvasY > rect.y + rect.h + 2) continue;
 
-        const onResizeEdge = canvasX >= rect.x + rect.w - 12 && rect.w >= 16;
+        const onResizeEdge =
+          rect.w >= 14 && canvasX >= rect.x + rect.w - Math.min(12, Math.max(4, rect.w * 0.35));
         return { note: n, onResizeEdge };
       }
 
@@ -1065,11 +1102,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     setHoverCell((prev) => ({ ...prev, beat: rawBeat }));
 
     if (!rulerDragRef.current) return;
-    const snapped = Math.max(0, Math.min(totalBeats, Math.round(rawBeat / snapStep) * snapStep));
+    const snapped = Math.max(
+      0,
+      Math.min(totalBeats, Number((Math.round(rawBeat / snapStep) * snapStep).toFixed(5))),
+    );
     if (rulerDragRef.current === 'pointA') {
       onUpdateIsolation({ pointABeat: snapped });
     } else if (rulerDragRef.current === 'pointB') {
-      onUpdateIsolation({ pointBBeat: Math.max(0.25, snapped) });
+      onUpdateIsolation({ pointBBeat: Math.max(MIN_BEAT_STEP, snapped) });
     } else {
       onSetRulerBeat(snapped);
     }
@@ -1178,7 +1218,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         id,
         midi,
         startBeat,
-        duration: Math.max(snapStep, 1),
+        duration: snapStep < 0.25 ? snapStep : Math.max(snapStep, 1),
         velocity: 0.85,
         layerId: activeLayerId,
       };
@@ -1338,7 +1378,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const newMidY = (pts[0].y + pts[1].y) / 2;
 
       const scale = newDistX / pinchStateRef.current.distX;
-      const nextBw = Math.max(16, Math.min(180, pinchStateRef.current.beatWidth * scale));
+      const nextBw = Math.max(16, Math.min(640, pinchStateRef.current.beatWidth * scale));
       const dx = newMidX - pinchStateRef.current.midX;
       const dy = newMidY - pinchStateRef.current.midY;
 
@@ -1370,7 +1410,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
     if (action.type === 'draw' && action.noteId && action.startBeat !== undefined) {
       const endBeat = Math.max(action.startBeat + snapStep, Math.round(rawBeat / snapStep) * snapStep);
-      const dur = Math.max(snapStep, Number((endBeat - action.startBeat).toFixed(4)));
+      const dur = Math.max(snapStep, Number((endBeat - action.startBeat).toFixed(5)));
       onChangeNotes(
         (prev) => prev.map((n) => (n.id === action.noteId ? { ...n, duration: dur } : n)),
         { recordHistory: false },
@@ -1407,7 +1447,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             if (!orig) return n;
             return {
               ...n,
-              startBeat: Math.max(0, Math.min(totalBeats - 0.125, Number((orig.startBeat + dBeat).toFixed(4)))),
+              startBeat: Math.max(
+                0,
+                Math.min(totalBeats - MIN_BEAT_STEP, Number((orig.startBeat + dBeat).toFixed(5))),
+              ),
               midi: Math.max(MIN_MIDI, Math.min(MAX_MIDI, orig.midi + dMidi)),
             };
           }),
@@ -1428,7 +1471,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             if (!orig) return n;
             return {
               ...n,
-              duration: Math.max(snapStep, Number((orig.duration + dBeat).toFixed(4))),
+              duration: Math.max(snapStep, Number((orig.duration + dBeat).toFixed(5))),
             };
           }),
         { recordHistory: false },
@@ -1538,16 +1581,19 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             className="shrink-0 bg-[#131722] border-r border-b border-white/[0.1] flex flex-col items-center justify-center gap-0.5 px-1"
             style={{ width: labelWidth, height: RULER_HEIGHT }}
           >
-            <button
-              type="button"
-              onClick={() =>
-                setSnapStep((s) => (s === 0.25 ? 0.5 : s === 0.5 ? 1 : 0.25))
-              }
-              title="Toggle Grid Snap Resolution (1/4, 1/2, 1 Beat)"
-              className="w-full h-6 rounded bg-[#1A202E] hover:bg-[#232B3E] text-[10px] font-mono-tabular text-amber-300 border border-white/[0.08] cursor-pointer"
+            <select
+              value={snapStep}
+              onChange={(e) => setSnapStep(parseFloat(e.target.value))}
+              aria-label="Grid Snap Resolution"
+              title="Grid Snap Resolution (1 Beat down to 1/32 Beat)"
+              className="w-full h-6 px-0.5 rounded bg-[#1A202E] hover:bg-[#232B3E] text-[10px] font-mono-tabular text-amber-300 border border-white/[0.08] text-center cursor-pointer focus:outline-none focus:border-amber-500"
             >
-              {snapStep === 0.25 ? '1/4' : snapStep === 0.5 ? '1/2' : '1 Bt'}
-            </button>
+              {SNAP_STEPS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={() => onUpdateIsolation({ enabled: !isolation.enabled })}

@@ -2,7 +2,7 @@ export type ClefMode = 'grand' | 'treble' | 'bass';
 
 export type AccidentalChoice = 'auto' | 'sharp' | 'flat' | 'natural';
 
-export type NoteDurationValue = 4 | 2 | 1 | 0.5 | 0.25;
+export type NoteDurationValue = 4 | 2 | 1 | 0.5 | 0.25 | 0.125;
 
 export interface KeySignatureDef {
   id: string;
@@ -144,7 +144,7 @@ export function staffStepToMidi(
 export interface RhythmicGlyph {
   hollow: boolean;
   hasStem: boolean;
-  flags: 0 | 1 | 2;
+  flags: 0 | 1 | 2 | 3;
   dotted: boolean;
 }
 
@@ -170,7 +170,10 @@ export function classifyDuration(durationBeats: number): RhythmicGlyph {
   if (durationBeats >= 0.4) {
     return { hollow: false, hasStem: true, flags: 1, dotted: false };
   }
-  return { hollow: false, hasStem: true, flags: 2, dotted: false };
+  if (durationBeats >= 0.2) {
+    return { hollow: false, hasStem: true, flags: 2, dotted: false };
+  }
+  return { hollow: false, hasStem: true, flags: 3, dotted: false };
 }
 
 /**

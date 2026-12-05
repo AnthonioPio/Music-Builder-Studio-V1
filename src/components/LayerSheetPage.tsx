@@ -293,12 +293,12 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
     const geo = getSystemGeometry(sysIdx);
     const colIdx = barIdx - geo.firstBarIdx;
     const barX = geo.contentStartX + colIdx * geo.barWidth;
-    const relX = Math.max(0.06, Math.min(0.94, (x - barX) / geo.barWidth));
+    const relNorm = Math.max(0, Math.min(1, ((x - barX) / geo.barWidth - 0.04) / 0.88));
 
-    const snap = insertDuration <= 0.25 ? 0.25 : 0.5;
+    const snap = Math.min(0.5, insertDuration);
     const beatInBar = Math.min(
       beatsPerBar - snap,
-      Math.max(0, Math.round((relX * beatsPerBar) / snap) * snap),
+      Math.max(0, Number((Math.round((relNorm * beatsPerBar) / snap) * snap).toFixed(5))),
     );
     const absoluteBeat = barIdx * beatsPerBar + beatInBar;
 
@@ -311,7 +311,7 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
     const staffTop = targetClef === 'treble' ? geo.trebleTopY : geo.bassTopY;
     const step = yToStep(y, targetClef, staffTop);
     const snappedY = stepToY(step, targetClef, staffTop);
-    const snappedX = barX + ((beatInBar + 0.35) / beatsPerBar) * geo.barWidth;
+    const snappedX = barX + (0.04 + 0.88 * (beatInBar / beatsPerBar)) * geo.barWidth;
 
     return { beat: absoluteBeat, step, x: snappedX, y: snappedY };
   };
@@ -332,7 +332,7 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
       const newNote: NoteItem = {
         id: makeId('n'),
         midi,
-        startBeat: Number(resolved.beat.toFixed(4)),
+        startBeat: Number(resolved.beat.toFixed(5)),
         duration: insertDuration,
         velocity: 0.85,
         layerId: layer.id,
@@ -676,7 +676,7 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
 
                   const beatGroups = new Map<number, NoteItem[]>();
                   for (const n of barNotes) {
-                    const key = Math.round((n.startBeat - barStartBeat) * 16);
+                    const key = Math.round((n.startBeat - barStartBeat) * 32);
                     const list = beatGroups.get(key) ?? [];
                     list.push(n);
                     beatGroups.set(key, list);
@@ -876,7 +876,7 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
 
                       {Array.from(beatGroups.entries()).map(([groupKey, groupNotes]) => {
                         const relBeat = groupNotes[0].startBeat - barStartBeat;
-                        const baseX = barX + ((relBeat + 0.35) / beatsPerBar) * barWidth;
+                        const baseX = barX + (0.04 + 0.88 * (relBeat / beatsPerBar)) * barWidth;
 
                         const byClef: Record<'treble' | 'bass', NoteItem[]> = {
                           treble: [],
