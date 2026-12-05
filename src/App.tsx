@@ -20,7 +20,6 @@ import {
 } from './constants/audioCatalog';
 import type {
   BarFade,
-  CustomToneEffect,
   EffectId,
   InstrumentId,
   IsolationRange,
@@ -75,6 +74,35 @@ export default function App() {
   const [wavProgress, setWavProgress] = useState(0);
   const [wavUrl, setWavUrl] = useState<string | null>(null);
   const [wavError, setWavError] = useState<string | null>(null);
+
+  // Per-project Undo/Redo history stacks (survives view switches)
+  const MAX_HISTORY = 60;
+  const projectRef = useRef(project);
+  projectRef.current = project;
+
+  const [timelineHistoryMap, setTimelineHistoryMap] = useState<
+    Record<
+      string,
+      {
+        past: NoteItem[][];
+        future: NoteItem[][];
+        lastCoalesceKey?: string;
+        lastCoalesceAt?: number;
+      }
+    >
+  >({});
+
+  const [mixerHistoryMap, setMixerHistoryMap] = useState<
+    Record<
+      string,
+      {
+        past: ToneGraph[];
+        future: ToneGraph[];
+        lastCoalesceKey?: string;
+        lastCoalesceAt?: number;
+      }
+    >
+  >({});
 
   // Ensure activeLayerId always exists in current project
   useEffect(() => {
@@ -184,23 +212,204 @@ export default function App() {
     [activeLayerId, project],
   );
 
-  // Notes, Layers, Sections, Fades updaters
+  // Notes, Layers, Sections, Fades updaters + Undo/Redo
+  const handleRecordTimelineHistory = useCallback(
+    (snapshotNotes: NoteItem[], coalesceKey?: string) => {
+      const pid = projectRef.current.id;
+      const now = Date.now();
+      setTimelineHistoryMap((prevMap) => {
+        const entry = prevMap[pid] ?? { past: [], future: [] };
+        if (
+          coalesceKey &&
+          entry.lastCoalesceKey === coalesceKey &&
+          entry.lastCoalesceAt !== undefined &&
+          now - entry.lastCoalesceAt < 450 &&
+          entry.past.length > 0
+        ) {
+          return {
+            ...prevMap,
+            [pid]: {
+              ...entry,
+              future: [],
+              lastCoalesceAt: now,
+            },
+          };
+        }
+        return {
+          ...prevMap,
+          [pid]: {
+            past: [...entry.past.slice(-(MAX_HISTORY - 1)), snapshotNotes],
+            future: [],
+            lastCoalesceKey: coalesceKey,
+            lastCoalesceAt: now,
+          },
+        };
+      });
+    },
+    [],
+  );
+
   const handleChangeNotes = useCallback(
-    (updater: (prev: NoteItem[]) => NoteItem[]) => {
+    (
+      updater: (prev: NoteItem[]) => NoteItem[],
+      options?: { recordHistory?: boolean; coalesceKey?: string },
+    ) => {
+      const recordHistory = options?.recordHistory ?? true;
+      if (recordHistory) {
+        const currentNotes = projectRef.current.notes;
+        const nextNotes = updater(currentNotes);
+        if (nextNotes === currentNotes) return;
+        handleRecordTimelineHistory(currentNotes, options?.coalesceKey);
+        updateProject((p) => ({ ...p, notes: nextNotes }));
+        return;
+      }
       updateProject((p) => ({ ...p, notes: updater(p.notes) }));
     },
-    [updateProject],
+    [handleRecordTimelineHistory, updateProject],
+  );
+
+  const handleUndoTimeline = useCallback(() => {
+    const curr = projectRef.current;
+    const entry = timelineHistoryMap[curr.id];
+    if (!entry || entry.past.length === 0) return;
+    const prevSnapshot = entry.past[entry.past.length - 1];
+    setTimelineHistoryMap((prevMap) => {
+      const currEntry = prevMap[curr.id];
+      if (!currEntry || currEntry.past.length === 0) return prevMap;
+      return {
+        ...prevMap,
+        [curr.id]: {
+          past: currEntry.past.slice(0, -1),
+          future: [curr.notes, ...currEntry.future].slice(0, MAX_HISTORY),
+        },
+      };
+    });
+    updateProject((p) => ({ ...p, notes: prevSnapshot }));
+  }, [timelineHistoryMap, updateProject]);
+
+  const handleRedoTimeline = useCallback(() => {
+    const curr = projectRef.current;
+    const entry = timelineHistoryMap[curr.id];
+    if (!entry || entry.future.length === 0) return;
+    const nextSnapshot = entry.future[0];
+    setTimelineHistoryMap((prevMap) => {
+      const currEntry = prevMap[curr.id];
+      if (!currEntry || currEntry.future.length === 0) return prevMap;
+      return {
+        ...prevMap,
+        [curr.id]: {
+          past: [...currEntry.past.slice(-(MAX_HISTORY - 1)), curr.notes],
+          future: currEntry.future.slice(1),
+        },
+      };
+    });
+    updateProject((p) => ({ ...p, notes: nextSnapshot }));
+  }, [timelineHistoryMap, updateProject]);
+
+  const handleRecordMixerHistory = useCallback(
+    (snapshotGraph: ToneGraph, coalesceKey?: string) => {
+      const pid = projectRef.current.id;
+      const now = Date.now();
+      setMixerHistoryMap((prevMap) => {
+        const entry = prevMap[pid] ?? { past: [], future: [] };
+        if (
+          coalesceKey &&
+          entry.lastCoalesceKey === coalesceKey &&
+          entry.lastCoalesceAt !== undefined &&
+          now - entry.lastCoalesceAt < 450 &&
+          entry.past.length > 0
+        ) {
+          return {
+            ...prevMap,
+            [pid]: {
+              ...entry,
+              future: [],
+              lastCoalesceAt: now,
+            },
+          };
+        }
+        return {
+          ...prevMap,
+          [pid]: {
+            past: [...entry.past.slice(-(MAX_HISTORY - 1)), snapshotGraph],
+            future: [],
+            lastCoalesceKey: coalesceKey,
+            lastCoalesceAt: now,
+          },
+        };
+      });
+    },
+    [],
   );
 
   const handleChangeToneGraph = useCallback(
-    (updater: (prev: ToneGraph) => ToneGraph) => {
+    (
+      updater: (prev: ToneGraph) => ToneGraph,
+      options?: { recordHistory?: boolean; coalesceKey?: string },
+    ) => {
+      const recordHistory = options?.recordHistory ?? true;
+      if (recordHistory) {
+        const currProj = projectRef.current;
+        const currentGraph = syncToneGraphWithLayers(currProj.toneGraph, currProj.layers);
+        const nextGraph = updater(currentGraph);
+        if (nextGraph === currentGraph) return;
+        handleRecordMixerHistory(currentGraph, options?.coalesceKey);
+        updateProject((p) => ({ ...p, toneGraph: nextGraph }));
+        return;
+      }
       updateProject((p) => {
         const current = syncToneGraphWithLayers(p.toneGraph, p.layers);
         return { ...p, toneGraph: updater(current) };
       });
     },
-    [updateProject],
+    [handleRecordMixerHistory, updateProject],
   );
+
+  const handleUndoMixer = useCallback(() => {
+    const curr = projectRef.current;
+    const entry = mixerHistoryMap[curr.id];
+    if (!entry || entry.past.length === 0) return;
+    const prevGraph = entry.past[entry.past.length - 1];
+    const currentGraph = syncToneGraphWithLayers(curr.toneGraph, curr.layers);
+    setMixerHistoryMap((prevMap) => {
+      const currEntry = prevMap[curr.id];
+      if (!currEntry || currEntry.past.length === 0) return prevMap;
+      return {
+        ...prevMap,
+        [curr.id]: {
+          past: currEntry.past.slice(0, -1),
+          future: [currentGraph, ...currEntry.future].slice(0, MAX_HISTORY),
+        },
+      };
+    });
+    updateProject((p) => ({
+      ...p,
+      toneGraph: syncToneGraphWithLayers(prevGraph, p.layers),
+    }));
+  }, [mixerHistoryMap, updateProject]);
+
+  const handleRedoMixer = useCallback(() => {
+    const curr = projectRef.current;
+    const entry = mixerHistoryMap[curr.id];
+    if (!entry || entry.future.length === 0) return;
+    const nextGraph = entry.future[0];
+    const currentGraph = syncToneGraphWithLayers(curr.toneGraph, curr.layers);
+    setMixerHistoryMap((prevMap) => {
+      const currEntry = prevMap[curr.id];
+      if (!currEntry || currEntry.future.length === 0) return prevMap;
+      return {
+        ...prevMap,
+        [curr.id]: {
+          past: [...currEntry.past.slice(-(MAX_HISTORY - 1)), currentGraph],
+          future: currEntry.future.slice(1),
+        },
+      };
+    });
+    updateProject((p) => ({
+      ...p,
+      toneGraph: syncToneGraphWithLayers(nextGraph, p.layers),
+    }));
+  }, [mixerHistoryMap, updateProject]);
 
   const handleAddLayer = useCallback(() => {
     const idx = project.layers.length;
@@ -247,6 +456,7 @@ export default function App() {
         id: newLayerId,
         name: `${src.name} Copy`,
         color: LAYER_COLORS[idx % LAYER_COLORS.length],
+        locked: false,
         effectParams: JSON.parse(JSON.stringify(src.effectParams)),
       };
       const clonedNotes: NoteItem[] = project.notes
@@ -274,6 +484,8 @@ export default function App() {
   const handleDeleteLayer = useCallback(
     (id: string) => {
       if (project.layers.length <= 1) return;
+      const target = project.layers.find((l) => l.id === id);
+      if (target?.locked) return;
       const remaining = project.layers.filter((l) => l.id !== id);
       const fallbackId = remaining[0].id;
       updateProject((p) => ({
@@ -303,6 +515,7 @@ export default function App() {
         color: SECTION_COLORS[idx % SECTION_COLORS.length],
         enabled: true,
         volume: 1,
+        locked: false,
       };
       updateProject((p) => ({ ...p, sections: [...p.sections, newSec] }));
     },
@@ -346,6 +559,7 @@ export default function App() {
         color: SECTION_COLORS[project.sections.length % SECTION_COLORS.length],
         enabled: sec.enabled ?? true,
         volume: sec.volume ?? 1,
+        locked: false,
       };
 
       const requiredBars = Math.max(project.bars, copiedSec.barTo);
@@ -361,12 +575,14 @@ export default function App() {
 
   const handleDeleteSection = useCallback(
     (id: string) => {
+      const target = project.sections.find((s) => s.id === id);
+      if (target?.locked) return;
       updateProject((p) => ({
         ...p,
         sections: p.sections.filter((s) => s.id !== id),
       }));
     },
-    [updateProject],
+    [project.sections, updateProject],
   );
 
   const handleUpdateBarFade = useCallback(
@@ -431,16 +647,6 @@ export default function App() {
             effectParams: nextParams,
           };
         }),
-      }));
-    },
-    [updateProject],
-  );
-
-  const handleSaveCustomEffect = useCallback(
-    (effect: CustomToneEffect) => {
-      updateProject((p) => ({
-        ...p,
-        customEffects: [effect, ...(p.customEffects ?? [])],
       }));
     },
     [updateProject],
@@ -641,6 +847,13 @@ export default function App() {
 
   const safeWavFileName = `${(project.name || 'song').toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}.wav`;
 
+  const activeTimelineHistory = timelineHistoryMap[project.id];
+  const activeMixerHistory = mixerHistoryMap[project.id];
+  const canUndoTimeline = (activeTimelineHistory?.past.length ?? 0) > 0;
+  const canRedoTimeline = (activeTimelineHistory?.future.length ?? 0) > 0;
+  const canUndoMixer = (activeMixerHistory?.past.length ?? 0) > 0;
+  const canRedoMixer = (activeMixerHistory?.future.length ?? 0) > 0;
+
   return (
     <div className="h-dvh w-screen overflow-hidden flex flex-col bg-[#0B0E14] text-slate-100">
       <TopToolbar
@@ -680,6 +893,11 @@ export default function App() {
           beatsPerBar={project.beatsPerBar}
           notes={project.notes}
           onChangeNotes={handleChangeNotes}
+          onRecordHistory={handleRecordTimelineHistory}
+          onUndo={handleUndoTimeline}
+          onRedo={handleRedoTimeline}
+          canUndo={canUndoTimeline}
+          canRedo={canRedoTimeline}
           layers={project.layers}
           customEffects={project.customEffects ?? []}
           activeLayerId={activeLayerId}
@@ -732,12 +950,16 @@ export default function App() {
         <ToneMixerView
           project={project}
           onChangeToneGraph={handleChangeToneGraph}
+          onRecordHistory={handleRecordMixerHistory}
+          onUndo={handleUndoMixer}
+          onRedo={handleRedoMixer}
+          canUndo={canUndoMixer}
+          canRedo={canRedoMixer}
           onUpdateLayer={handleUpdateLayer}
           onChangeMasterVolume={(masterVolume) =>
             updateProject((p) => ({ ...p, masterVolume }))
           }
           onAuditionLayer={(lid) => handleAuditionNote(60, lid)}
-          onSaveCustomEffect={handleSaveCustomEffect}
           onDeleteCustomEffect={handleDeleteCustomEffect}
           onApplyCustomEffectToLayer={(cfxId, lid) =>
             handleApplyCustomEffectToLayer(cfxId, lid, true)

@@ -96,6 +96,7 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
         volume: typeof l.volume === 'number' ? l.volume : 0.85,
         muted: Boolean(l.muted),
         hidden: Boolean(l.hidden),
+        locked: Boolean(l.locked),
       }),
     }));
   } else {
@@ -129,6 +130,7 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
           typeof s.volume === 'number' && !Number.isNaN(s.volume)
             ? Math.max(0, Math.min(1.5, s.volume))
             : 1,
+        locked: Boolean(s.locked),
       }))
     : [];
 

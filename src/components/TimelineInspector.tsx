@@ -2,9 +2,14 @@ import React, { useState } from 'react';
 import {
   EFFECTS,
   INSTRUMENTS,
+  LAYER_COLORS,
   MAX_MIDI,
   MIN_MIDI,
+  SECTION_COLORS,
+  darkenHexColor,
+  isNoteLocked,
   midiToNoteName,
+  normalizeHexColor,
 } from '../constants/audioCatalog';
 import type {
   BarFade,
@@ -15,14 +20,16 @@ import type {
   Section,
 } from '../types/music';
 import {
+  SvgClear,
   SvgClose,
   SvgCopy,
   SvgEye,
   SvgEyeOff,
   SvgIsolation,
+  SvgLock,
   SvgMute,
   SvgPlus,
-  SvgClear,
+  SvgUnlock,
   SvgVolume,
 } from './Icons';
 
@@ -34,7 +41,10 @@ interface TimelineInspectorProps {
   activeTab: InspectorTab;
   onChangeTab: (tab: InspectorTab) => void;
   selectedNotes: NoteItem[];
-  onUpdateSelectedNotes: (patch: Partial<NoteItem>) => void;
+  onUpdateSelectedNotes: (
+    patch: Partial<NoteItem>,
+    options?: { recordHistory?: boolean; coalesceKey?: string },
+  ) => void;
   onDeleteSelectedNotes: () => void;
   layers: Layer[];
   customEffects?: CustomToneEffect[];
@@ -103,6 +113,13 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
   if (!isOpen) return null;
 
   const primaryNote = selectedNotes[0] ?? null;
+  const layerMap = new Map(layers.map((l) => [l.id, l]));
+  const lockedSelectedCount = selectedNotes.filter((n) =>
+    isNoteLocked(n, layerMap, sections, beatsPerBar),
+  ).length;
+  const allSelectedLocked =
+    selectedNotes.length > 0 && lockedSelectedCount === selectedNotes.length;
+
   const maxFadeBar = Math.max(1, Math.ceil(bars));
   const safeFadeBar = Math.max(1, Math.min(maxFadeBar, fadeBarInput));
   const currentBarFade: BarFade = barFades.find((b) => b.bar === safeFadeBar) ?? {
@@ -174,15 +191,27 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
 
                 {primaryNote ? (
                   <div className="space-y-3 bg-[#0B0E14] rounded-xl p-3 border border-white/[0.07]">
+                    {lockedSelectedCount > 0 && (
+                      <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-300">
+                        <SvgLock className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {allSelectedLocked
+                            ? 'Selected note(s) are locked and read-only.'
+                            : `${lockedSelectedCount} selected note(s) are locked and will be skipped.`}
+                        </span>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-2 gap-2.5">
                       <label className="space-y-1">
                         <span className="text-[11px] text-slate-400 block">Pitch (MIDI)</span>
                         <select
+                          disabled={allSelectedLocked}
                           value={primaryNote.midi}
                           onChange={(e) =>
                             onUpdateSelectedNotes({ midi: parseInt(e.target.value, 10) })
                           }
-                          className="w-full h-9 px-2 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100 focus:outline-none focus:border-amber-500"
+                          className="w-full h-9 px-2 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100 focus:outline-none focus:border-amber-500 disabled:opacity-45"
                         >
                           {Array.from({ length: MAX_MIDI - MIN_MIDI + 1 }, (_, i) => MAX_MIDI - i).map(
                             (m) => (
@@ -197,13 +226,14 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                       <label className="space-y-1">
                         <span className="text-[11px] text-slate-400 block">Layer</span>
                         <select
+                          disabled={allSelectedLocked}
                           value={primaryNote.layerId}
                           onChange={(e) => onUpdateSelectedNotes({ layerId: e.target.value })}
-                          className="w-full h-9 px-2 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs text-slate-100 focus:outline-none focus:border-amber-500"
+                          className="w-full h-9 px-2 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs text-slate-100 focus:outline-none focus:border-amber-500 disabled:opacity-45"
                         >
                           {layers.map((l) => (
-                            <option key={l.id} value={l.id}>
-                              {l.name}
+                            <option key={l.id} value={l.id} disabled={Boolean(l.locked)}>
+                              {l.name}{l.locked ? ' (Locked)' : ''}
                             </option>
                           ))}
                         </select>
@@ -215,6 +245,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                         <span className="text-[11px] text-slate-400 block">Start Beat</span>
                         <input
                           type="number"
+                          disabled={allSelectedLocked}
                           min={0}
                           max={bars * beatsPerBar}
                           step={0.25}
@@ -225,7 +256,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                               onUpdateSelectedNotes({ startBeat: v });
                             }
                           }}
-                          className="w-full h-9 px-2.5 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100 focus:outline-none focus:border-amber-500"
+                          className="w-full h-9 px-2.5 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100 focus:outline-none focus:border-amber-500 disabled:opacity-45"
                         />
                       </label>
 
@@ -233,6 +264,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                         <span className="text-[11px] text-slate-400 block">Duration (Beats)</span>
                         <input
                           type="number"
+                          disabled={allSelectedLocked}
                           min={0.125}
                           max={64}
                           step={0.25}
@@ -243,7 +275,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                               onUpdateSelectedNotes({ duration: v });
                             }
                           }}
-                          className="w-full h-9 px-2.5 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100 focus:outline-none focus:border-amber-500"
+                          className="w-full h-9 px-2.5 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100 focus:outline-none focus:border-amber-500 disabled:opacity-45"
                         />
                       </label>
                     </div>
@@ -258,17 +290,22 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                       <div className="flex items-center gap-2">
                         <input
                           type="range"
+                          disabled={allSelectedLocked}
                           min={0.05}
                           max={1}
                           step={0.01}
                           value={primaryNote.velocity}
                           onChange={(e) =>
-                            onUpdateSelectedNotes({ velocity: parseFloat(e.target.value) })
+                            onUpdateSelectedNotes(
+                              { velocity: parseFloat(e.target.value) },
+                              { coalesceKey: 'timeline-note-vel' },
+                            )
                           }
-                          className="studio-slider flex-1"
+                          className="studio-slider flex-1 disabled:opacity-45"
                         />
                         <input
                           type="number"
+                          disabled={allSelectedLocked}
                           min={0.05}
                           max={1}
                           step={0.05}
@@ -279,15 +316,16 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                               onUpdateSelectedNotes({ velocity: v });
                             }
                           }}
-                          className="w-16 h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-right text-slate-100"
+                          className="w-16 h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-right text-slate-100 disabled:opacity-45"
                         />
                       </div>
                     </div>
 
                     <button
                       type="button"
+                      disabled={allSelectedLocked}
                       onClick={onDeleteSelectedNotes}
-                      className="w-full h-9 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="w-full h-9 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
                     >
                       <SvgClear className="w-3.5 h-3.5" />
                       <span>Delete Selected Note{selectedNotes.length > 1 ? 's' : ''}</span>
@@ -430,6 +468,11 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                 <div className="space-y-2.5">
                   {layers.map((layer) => {
                     const isActive = layer.id === activeLayerId;
+                    const isLocked = Boolean(layer.locked);
+                    const displayColor = isLocked
+                      ? darkenHexColor(layer.color, 0.38)
+                      : layer.color;
+                    const normalizedHex = normalizeHexColor(layer.color);
                     const effName =
                       layer.effectId === 'custom' && layer.customEffectId
                         ? customEffects.find((c) => c.id === layer.customEffectId)?.name ??
@@ -443,35 +486,56 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                           isActive
                             ? 'bg-[#1A202E] border-amber-500/50'
                             : 'bg-[#0B0E14] border-white/[0.07]'
-                        }`}
+                        } ${isLocked ? 'border-amber-500/30' : ''}`}
                       >
-                        {/* Top Row: Active Selector + Name + Actions */}
-                        <div className="flex items-center gap-2">
+                        {/* Top Row: Active Selector + Name + Mute / Hide / Lock */}
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => onSelectActiveLayer(layer.id)}
                             title="Set as active layer for new notes"
                             className="w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 cursor-pointer"
                             style={{
-                              borderColor: layer.color,
-                              backgroundColor: isActive ? layer.color : 'transparent',
+                              borderColor: displayColor,
+                              backgroundColor: isActive ? displayColor : 'transparent',
                             }}
                             aria-label={`Select ${layer.name} as active layer`}
                           />
 
                           <input
                             type="text"
+                            disabled={isLocked}
                             value={layer.name}
                             onChange={(e) => onUpdateLayer(layer.id, { name: e.target.value })}
                             aria-label="Layer name"
-                            className="flex-1 min-w-0 h-8 px-2 rounded-md bg-[#131722] border border-white/[0.07] text-xs font-medium text-slate-100 focus:outline-none focus:border-amber-500"
+                            className="flex-1 min-w-0 h-8 px-2 rounded-md bg-[#131722] border border-white/[0.07] text-xs font-medium text-slate-100 focus:outline-none focus:border-amber-500 disabled:opacity-60"
                           />
 
                           <button
                             type="button"
+                            onClick={() => onUpdateLayer(layer.id, { locked: !isLocked })}
+                            title={isLocked ? 'Unlock layer' : 'Lock layer'}
+                            aria-pressed={isLocked}
+                            aria-label={isLocked ? `Unlock ${layer.name}` : `Lock ${layer.name}`}
+                            className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                              isLocked
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                : 'bg-[#131722] text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            {isLocked ? (
+                              <SvgLock className="w-3.5 h-3.5" />
+                            ) : (
+                              <SvgUnlock className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isLocked}
                             onClick={() => onUpdateLayer(layer.id, { muted: !layer.muted })}
                             title={layer.muted ? 'Unmute layer' : 'Mute layer'}
-                            className={`w-8 h-8 rounded-md flex items-center justify-center cursor-pointer ${
+                            className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 disabled:opacity-40 disabled:pointer-events-none cursor-pointer ${
                               layer.muted
                                 ? 'bg-rose-500/20 text-rose-300'
                                 : 'bg-[#131722] text-slate-300 hover:text-white'
@@ -482,9 +546,10 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
 
                           <button
                             type="button"
+                            disabled={isLocked}
                             onClick={() => onUpdateLayer(layer.id, { hidden: !layer.hidden })}
-                            title={layer.hidden ? 'Show layer' : 'Hide layer (locks selection)'}
-                            className={`w-8 h-8 rounded-md flex items-center justify-center cursor-pointer ${
+                            title={layer.hidden ? 'Show layer' : 'Hide layer'}
+                            className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 disabled:opacity-40 disabled:pointer-events-none cursor-pointer ${
                               layer.hidden
                                 ? 'bg-slate-700 text-slate-400'
                                 : 'bg-[#131722] text-slate-300 hover:text-white'
@@ -494,9 +559,54 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                           </button>
                         </div>
 
+                        {/* Layer Color Swatches & Custom Color Picker */}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-400 shrink-0">Color</span>
+                          <div className="flex items-center gap-1 flex-wrap justify-end">
+                            {LAYER_COLORS.map((hex) => {
+                              const activeHex = normalizedHex.toLowerCase() === hex.toLowerCase();
+                              return (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  disabled={isLocked}
+                                  onClick={() => onUpdateLayer(layer.id, { color: hex })}
+                                  title={`Set color ${hex}`}
+                                  aria-label={`Set ${layer.name} color ${hex}`}
+                                  className={`w-4 h-4 rounded-full border transition-transform disabled:opacity-40 disabled:pointer-events-none cursor-pointer ${
+                                    activeHex
+                                      ? 'border-white scale-110'
+                                      : 'border-white/20 hover:scale-110'
+                                  }`}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              );
+                            })}
+                            <label
+                              title="Pick custom layer color"
+                              className={`relative w-6 h-5 rounded border border-white/20 overflow-hidden cursor-pointer shrink-0 ${
+                                isLocked ? 'opacity-40 pointer-events-none' : ''
+                              }`}
+                              style={{ backgroundColor: normalizedHex }}
+                            >
+                              <input
+                                type="color"
+                                disabled={isLocked}
+                                value={normalizedHex}
+                                onChange={(e) =>
+                                  onUpdateLayer(layer.id, { color: e.target.value })
+                                }
+                                aria-label={`Custom color for ${layer.name}`}
+                                className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+                              />
+                            </label>
+                          </div>
+                        </div>
+
                         {/* Instrument & Tone Effect */}
                         <div className="grid grid-cols-2 gap-2">
                           <select
+                            disabled={isLocked}
                             value={layer.instrumentId}
                             onChange={(e) =>
                               onUpdateLayer(layer.id, {
@@ -504,7 +614,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                               })
                             }
                             aria-label="Layer instrument"
-                            className="h-8 px-2 rounded-md bg-[#131722] border border-white/[0.07] text-[11px] text-slate-200 focus:outline-none"
+                            className="h-8 px-2 rounded-md bg-[#131722] border border-white/[0.07] text-[11px] text-slate-200 focus:outline-none disabled:opacity-45"
                           >
                             {INSTRUMENTS.map((inst) => (
                               <option key={inst.id} value={inst.id}>
@@ -515,8 +625,9 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
 
                           <button
                             type="button"
+                            disabled={isLocked}
                             onClick={() => onOpenLayerEffects(layer.id)}
-                            className="h-8 px-2 rounded-md bg-[#131722] hover:bg-[#232B3E] border border-white/[0.07] text-[11px] text-sky-300 truncate text-left cursor-pointer"
+                            className="h-8 px-2 rounded-md bg-[#131722] hover:bg-[#232B3E] border border-white/[0.07] text-[11px] text-sky-300 truncate text-left disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
                             title="Configure Layer Tone Effect"
                           >
                             FX: {effName}
@@ -527,6 +638,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                         <div className="flex items-center gap-2">
                           <input
                             type="range"
+                            disabled={isLocked}
                             min={0}
                             max={1.2}
                             step={0.01}
@@ -535,7 +647,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                               onUpdateLayer(layer.id, { volume: parseFloat(e.target.value) })
                             }
                             aria-label={`${layer.name} volume`}
-                            className="studio-slider flex-1"
+                            className="studio-slider flex-1 disabled:opacity-45"
                           />
                           <span className="w-10 text-right text-[11px] font-mono-tabular text-slate-300">
                             {Math.round(layer.volume * 100)}%
@@ -553,9 +665,10 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                           {layers.length > 1 && (
                             <button
                               type="button"
+                              disabled={isLocked}
                               onClick={() => onDeleteLayer(layer.id)}
-                              title="Delete layer"
-                              className="w-8 h-8 rounded-md bg-[#131722] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer"
+                              title={isLocked ? 'Unlock layer to delete' : 'Delete layer'}
+                              className="w-8 h-8 rounded-md bg-[#131722] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 flex items-center justify-center disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
                             >
                               <SvgClear className="w-3.5 h-3.5" />
                             </button>
@@ -617,7 +730,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                         onClick={() => {
                           const targetId = assignSectionId || sections[0]?.id;
                           const sec = sections.find((s) => s.id === targetId);
-                          if (!sec) return;
+                          if (!sec || sec.locked) return;
                           onUpdateSection(sec.id, {
                             barFrom: Math.min(sec.barFrom, assignBarInput),
                             barTo: Math.max(sec.barTo, assignBarInput),
@@ -641,39 +754,63 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                       const defaultCopyDest = Math.min(maxFadeBar, sec.barTo + 1);
                       const destBar = copyTargetBars[sec.id] ?? defaultCopyDest;
                       const isEnabled = sec.enabled !== false;
+                      const isLocked = Boolean(sec.locked);
                       const sectionVolume = typeof sec.volume === 'number' ? sec.volume : 1;
+                      const normalizedSecColor = normalizeHexColor(sec.color, '#38BDF8');
 
                       return (
                         <div
                           key={sec.id}
                           className={`bg-[#0B0E14] rounded-xl p-3 border space-y-2.5 transition-opacity ${
-                            isEnabled
-                              ? 'border-white/[0.07]'
-                              : 'border-white/[0.04] opacity-70'
+                            isLocked
+                              ? 'border-amber-500/35'
+                              : isEnabled
+                                ? 'border-white/[0.07]'
+                                : 'border-white/[0.04] opacity-70'
                           }`}
                         >
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5">
                             <span
                               className={`w-3 h-3 rounded-sm shrink-0 transition-opacity ${
                                 isEnabled ? 'opacity-100' : 'opacity-35'
                               }`}
-                              style={{ backgroundColor: sec.color }}
+                              style={{ backgroundColor: normalizedSecColor }}
                             />
                             <input
                               type="text"
+                              disabled={isLocked}
                               value={sec.name}
                               onChange={(e) => onUpdateSection(sec.id, { name: e.target.value })}
                               aria-label="Section name"
-                              className={`flex-1 min-w-0 h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-medium ${
+                              className={`flex-1 min-w-0 h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-medium disabled:opacity-60 ${
                                 isEnabled ? 'text-slate-100' : 'text-slate-400 line-through'
                               }`}
                             />
                             <button
                               type="button"
+                              onClick={() => onUpdateSection(sec.id, { locked: !isLocked })}
+                              title={isLocked ? 'Unlock section' : 'Lock section'}
+                              aria-pressed={isLocked}
+                              aria-label={isLocked ? `Unlock ${sec.name}` : `Lock ${sec.name}`}
+                              className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                                isLocked
+                                  ? 'bg-amber-500/20 border border-amber-500/40 text-amber-300'
+                                  : 'bg-[#1A202E] text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              {isLocked ? (
+                                <SvgLock className="w-3.5 h-3.5" />
+                              ) : (
+                                <SvgUnlock className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isLocked}
                               onClick={() => onUpdateSection(sec.id, { enabled: !isEnabled })}
                               aria-pressed={isEnabled}
                               title={isEnabled ? 'Disable section playback' : 'Enable section playback'}
-                              className={`h-8 px-2 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors shrink-0 ${
+                              className={`h-8 px-2 rounded-md border text-[11px] font-semibold disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors shrink-0 ${
                                 isEnabled
                                   ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
                                   : 'bg-[#1A202E] border-white/[0.08] text-slate-400 hover:text-slate-200'
@@ -684,18 +821,64 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                             <button
                               type="button"
                               onClick={() => onJumpToBar(sec.barFrom)}
-                              className="h-8 px-2 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-amber-300 cursor-pointer"
+                              className="h-8 px-2 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-amber-300 cursor-pointer shrink-0"
                             >
                               Go
                             </button>
                             <button
                               type="button"
+                              disabled={isLocked}
                               onClick={() => onDeleteSection(sec.id)}
-                              className="w-8 h-8 rounded-md bg-[#1A202E] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 flex items-center justify-center cursor-pointer"
-                              title="Delete section"
+                              className="w-8 h-8 rounded-md bg-[#1A202E] hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 flex items-center justify-center disabled:opacity-35 disabled:pointer-events-none cursor-pointer shrink-0"
+                              title={isLocked ? 'Unlock section to delete' : 'Delete section'}
                             >
                               <SvgClear className="w-3.5 h-3.5" />
                             </button>
+                          </div>
+
+                          {/* Section Color Swatches & Custom Color Picker */}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-slate-400 shrink-0">Color</span>
+                            <div className="flex items-center gap-1 flex-wrap justify-end">
+                              {SECTION_COLORS.map((hex) => {
+                                const activeHex =
+                                  normalizedSecColor.toLowerCase() === hex.toLowerCase();
+                                return (
+                                  <button
+                                    key={hex}
+                                    type="button"
+                                    disabled={isLocked}
+                                    onClick={() => onUpdateSection(sec.id, { color: hex })}
+                                    title={`Set section color ${hex}`}
+                                    aria-label={`Set ${sec.name} color ${hex}`}
+                                    className={`w-4 h-4 rounded-full border transition-transform disabled:opacity-40 disabled:pointer-events-none cursor-pointer ${
+                                      activeHex
+                                        ? 'border-white scale-110'
+                                        : 'border-white/20 hover:scale-110'
+                                    }`}
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                );
+                              })}
+                              <label
+                                title="Pick custom section color"
+                                className={`relative w-6 h-5 rounded border border-white/20 overflow-hidden cursor-pointer shrink-0 ${
+                                  isLocked ? 'opacity-40 pointer-events-none' : ''
+                                }`}
+                                style={{ backgroundColor: normalizedSecColor }}
+                              >
+                                <input
+                                  type="color"
+                                  disabled={isLocked}
+                                  value={normalizedSecColor}
+                                  onChange={(e) =>
+                                    onUpdateSection(sec.id, { color: e.target.value })
+                                  }
+                                  aria-label={`Custom color for ${sec.name}`}
+                                  className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+                                />
+                              </label>
+                            </div>
                           </div>
 
                           <div className="grid grid-cols-2 gap-2">
@@ -703,6 +886,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                               <span className="text-[11px] text-slate-400 block">Bar From</span>
                               <input
                                 type="number"
+                                disabled={isLocked}
                                 min={1}
                                 max={maxFadeBar}
                                 value={sec.barFrom}
@@ -713,13 +897,14 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                                     barTo: Math.max(v, sec.barTo),
                                   });
                                 }}
-                                className="w-full h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100"
+                                className="w-full h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100 disabled:opacity-45"
                               />
                             </label>
                             <label className="space-y-1">
                               <span className="text-[11px] text-slate-400 block">Bar To</span>
                               <input
                                 type="number"
+                                disabled={isLocked}
                                 min={sec.barFrom}
                                 max={maxFadeBar}
                                 value={sec.barTo}
@@ -727,7 +912,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                                   const v = Math.max(sec.barFrom, parseInt(e.target.value, 10) || sec.barFrom);
                                   onUpdateSection(sec.id, { barTo: v });
                                 }}
-                                className="w-full h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100"
+                                className="w-full h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100 disabled:opacity-45"
                               />
                             </label>
                           </div>
@@ -741,6 +926,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                             </div>
                             <input
                               type="range"
+                              disabled={isLocked}
                               min={0}
                               max={1.5}
                               step={0.01}
@@ -749,7 +935,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                               onChange={(e) =>
                                 onUpdateSection(sec.id, { volume: parseFloat(e.target.value) })
                               }
-                              className="w-full accent-amber-500 cursor-pointer"
+                              className="w-full accent-amber-500 cursor-pointer disabled:opacity-45"
                             />
                           </div>
 

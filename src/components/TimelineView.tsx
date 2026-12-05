@@ -3,7 +3,11 @@ import {
   MAX_MIDI,
   MIN_MIDI,
   TOTAL_ROWS,
+  darkenHexColor,
+  isBeatInLockedSection,
   isBlackKey,
+  isNoteLocked,
+  isNoteSelectable,
   midiToNoteName,
 } from '../constants/audioCatalog';
 import type {
@@ -17,7 +21,7 @@ import type {
   TimelineTool,
 } from '../types/music';
 import { makeId } from '../utils/projectStorage';
-import { SvgInspector, SvgIsolation } from './Icons';
+import { SvgInspector, SvgIsolation, SvgLock } from './Icons';
 import { TimelineFloatingToolbar } from './TimelineFloatingToolbar';
 import { InspectorTab, TimelineInspector } from './TimelineInspector';
 
@@ -26,7 +30,15 @@ interface TimelineViewProps {
   bpm: number;
   beatsPerBar: number;
   notes: NoteItem[];
-  onChangeNotes: (updater: (prev: NoteItem[]) => NoteItem[]) => void;
+  onChangeNotes: (
+    updater: (prev: NoteItem[]) => NoteItem[],
+    options?: { recordHistory?: boolean; coalesceKey?: string },
+  ) => void;
+  onRecordHistory: (snapshotNotes: NoteItem[], coalesceKey?: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
   layers: Layer[];
   customEffects?: CustomToneEffect[];
   activeLayerId: string;
@@ -65,6 +77,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   beatsPerBar,
   notes,
   onChangeNotes,
+  onRecordHistory,
+  onUndo,
+  onRedo,
+  canUndo,
+  canRedo,
   layers,
   customEffects = [],
   activeLayerId,
@@ -137,7 +154,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   const layerMap = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
 
-  // Ensure selectedIds never retain notes belonging to hidden layers
+  // Ensure selectedIds never retain notes belonging to hidden/muted layers or disabled sections
   useEffect(() => {
     setSelectedIds((prev) => {
       if (prev.size === 0) return prev;
@@ -145,12 +162,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const next = new Set<string>();
       for (const id of prev) {
         const note = notes.find((n) => n.id === id);
-        if (!note) {
-          changed = true;
-          continue;
-        }
-        const layer = layerMap.get(note.layerId);
-        if (layer?.hidden) {
+        if (!note || !isNoteSelectable(note, layerMap, sections, beatsPerBar)) {
           changed = true;
           continue;
         }
@@ -158,7 +170,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       }
       return changed ? next : prev;
     });
-  }, [notes, layerMap]);
+  }, [notes, layerMap, sections, beatsPerBar]);
 
   const selectedNotes = useMemo(
     () => notes.filter((n) => selectedIds.has(n.id)),
@@ -286,36 +298,72 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const handlePaste = useCallback(() => {
     if (clipboard.length === 0) return;
     const baseBeat = rulerBeat;
-    const newNotes: NoteItem[] = clipboard.map((c) => ({
-      ...c,
-      id: makeId('n'),
-      startBeat: Math.max(0, Math.min(totalBeats - 0.125, baseBeat + c.startBeat)),
-    }));
+    const newNotes: NoteItem[] = clipboard
+      .map((c) => ({
+        ...c,
+        id: makeId('n'),
+        startBeat: Math.max(0, Math.min(totalBeats - 0.125, baseBeat + c.startBeat)),
+      }))
+      .filter(
+        (n) =>
+          !layerMap.get(n.layerId)?.locked &&
+          !isBeatInLockedSection(n.startBeat, sections, beatsPerBar),
+      );
+    if (newNotes.length === 0) return;
     onChangeNotes((prev) => [...prev, ...newNotes]);
-    setSelectedIds(new Set(newNotes.map((n) => n.id)));
-  }, [clipboard, onChangeNotes, rulerBeat, totalBeats]);
+    setSelectedIds(
+      new Set(
+        newNotes
+          .filter((n) => isNoteSelectable(n, layerMap, sections, beatsPerBar))
+          .map((n) => n.id),
+      ),
+    );
+  }, [beatsPerBar, clipboard, layerMap, onChangeNotes, rulerBeat, sections, totalBeats]);
 
   const handleSelectAll = useCallback(() => {
     const visibleIds = notes
-      .filter((n) => !layerMap.get(n.layerId)?.hidden)
+      .filter((n) => isNoteSelectable(n, layerMap, sections, beatsPerBar))
       .map((n) => n.id);
     setSelectedIds(new Set(visibleIds));
-  }, [notes, layerMap]);
+  }, [notes, layerMap, sections, beatsPerBar]);
 
   const handleDeleteSelected = useCallback(() => {
     if (selectedIds.size === 0) return;
-    onChangeNotes((prev) => prev.filter((n) => !selectedIds.has(n.id)));
-    setSelectedIds(new Set());
-  }, [onChangeNotes, selectedIds]);
+    const deletableIds = new Set(
+      notes
+        .filter(
+          (n) =>
+            selectedIds.has(n.id) &&
+            !isNoteLocked(n, layerMap, sections, beatsPerBar),
+        )
+        .map((n) => n.id),
+    );
+    if (deletableIds.size === 0) return;
+    onChangeNotes((prev) => prev.filter((n) => !deletableIds.has(n.id)));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      deletableIds.forEach((id) => next.delete(id));
+      return next;
+    });
+  }, [beatsPerBar, layerMap, notes, onChangeNotes, sections, selectedIds]);
 
   const handleUpdateSelectedNotes = useCallback(
-    (patch: Partial<NoteItem>) => {
+    (
+      patch: Partial<NoteItem>,
+      options?: { recordHistory?: boolean; coalesceKey?: string },
+    ) => {
       if (selectedIds.size === 0) return;
-      onChangeNotes((prev) =>
-        prev.map((n) => (selectedIds.has(n.id) ? { ...n, ...patch } : n)),
+      onChangeNotes(
+        (prev) =>
+          prev.map((n) => {
+            if (!selectedIds.has(n.id)) return n;
+            if (isNoteLocked(n, layerMap, sections, beatsPerBar)) return n;
+            return { ...n, ...patch };
+          }),
+        options,
       );
     },
-    [onChangeNotes, selectedIds],
+    [beatsPerBar, layerMap, onChangeNotes, sections, selectedIds],
   );
 
   // Keyboard shortcuts
@@ -341,6 +389,17 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         return;
       }
 
+      if (mod && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) onRedo();
+        else onUndo();
+        return;
+      }
+      if (mod && key === 'y') {
+        e.preventDefault();
+        onRedo();
+        return;
+      }
       if (mod && key === 'c') {
         e.preventDefault();
         handleCopy();
@@ -385,7 +444,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     handlePaste,
     handleSelectAll,
     handleZoom,
+    onRedo,
     onTogglePlayStop,
+    onUndo,
     selectedIds.size,
   ]);
 
@@ -423,6 +484,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       if (drawW <= 1) continue;
 
       const secEnabled = sec.enabled !== false;
+      const secLocked = Boolean(sec.locked);
       ctx.fillStyle = secEnabled ? `${sec.color}33` : `${sec.color}14`;
       ctx.fillRect(drawX, 1, drawW, 14);
       ctx.fillStyle = secEnabled ? sec.color : `${sec.color}55`;
@@ -436,7 +498,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         ctx.fillStyle = secEnabled ? '#E2E8F0' : '#94A3B8';
         ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
         ctx.textBaseline = 'middle';
-        ctx.fillText(secEnabled ? sec.name : `${sec.name} (Off)`, drawX + 5, 9);
+        const suffix = secLocked && !secEnabled
+          ? ' (Locked, Off)'
+          : secLocked
+            ? ' (Locked)'
+            : !secEnabled
+              ? ' (Off)'
+              : '';
+        ctx.fillText(`${sec.name}${suffix}`, drawX + 5, 9);
         ctx.restore();
       }
     }
@@ -772,17 +841,22 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       }
     }
 
-    // 4b. Disabled section overlay shading
+    // 4b. Disabled & Locked section overlay shading
     for (const sec of sections) {
-      if (sec.enabled !== false) continue;
+      if (sec.enabled !== false && !sec.locked) continue;
       const secStartX = (sec.barFrom - 1) * beatsPerBar * beatWidth - scrollX;
       const secEndX = sec.barTo * beatsPerBar * beatWidth - scrollX;
       if (secEndX < 0 || secStartX > width) continue;
       const drawX = Math.max(0, secStartX);
       const drawW = Math.min(width, secEndX) - drawX;
       if (drawW <= 0) continue;
-      ctx.fillStyle = 'rgba(5, 7, 11, 0.42)';
-      ctx.fillRect(drawX, 0, drawW, height);
+      if (sec.enabled === false) {
+        ctx.fillStyle = 'rgba(5, 7, 11, 0.42)';
+        ctx.fillRect(drawX, 0, drawW, height);
+      } else if (sec.locked) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+        ctx.fillRect(drawX, 0, drawW, height);
+      }
     }
 
     // 5. Render Notes (overlapping same-pitch notes render transparently within their row)
@@ -799,7 +873,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const isSelected = selectedIds.has(note.id);
       const isOverlapping = overlappingNoteIds.has(note.id);
       const isActiveLayerNote = note.layerId === activeLayerId;
-      const baseColor = layer?.color ?? '#F59E0B';
+      const rawColor = layer?.color ?? '#F59E0B';
+      const baseColor = layer?.locked ? darkenHexColor(rawColor, 0.38) : rawColor;
       const radius = 4;
 
       ctx.save();
@@ -926,7 +1001,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   // Hit test helper aligned with note visual rectangles
   const findVisibleNoteAt = useCallback(
-    (canvasX: number, canvasY: number): { note: NoteItem; onResizeEdge: boolean } | null => {
+    (
+      canvasX: number,
+      canvasY: number,
+      selectableOnly = false,
+    ): { note: NoteItem; onResizeEdge: boolean } | null => {
       const row = Math.floor((scrollY + canvasY) / ROW_HEIGHT);
       const midi = MAX_MIDI - row;
 
@@ -934,6 +1013,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       for (let i = sortedRenderNotes.length - 1; i >= 0; i--) {
         const n = sortedRenderNotes[i];
         if (n.midi !== midi) continue;
+        if (selectableOnly && !isNoteSelectable(n, layerMap, sections, beatsPerBar)) {
+          continue;
+        }
 
         const rect = getNoteVisualRect(n);
         if (canvasX < rect.x - 1 || canvasX > rect.x + rect.w + 2) continue;
@@ -945,7 +1027,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
       return null;
     },
-    [getNoteVisualRect, scrollY, sortedRenderNotes],
+    [beatsPerBar, getNoteVisualRect, layerMap, scrollY, sections, sortedRenderNotes],
   );
 
   // Ruler Pointer Dragging (Ruler position or Point A / B handle)
@@ -1022,6 +1104,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     midY: number;
   } | null>(null);
 
+  const preDragNotesRef = useRef<NoteItem[] | null>(null);
+  const didDragMutateRef = useRef<boolean>(false);
+
   const gridActionRef = useRef<{
     type: 'draw' | 'move' | 'resize' | 'erase' | 'select' | 'pan';
     noteId?: string;
@@ -1048,6 +1133,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     // 2-finger pinch & pan on touch screens
     if (activePointersRef.current.size === 2) {
       gridActionRef.current = null;
+      preDragNotesRef.current = null;
+      didDragMutateRef.current = false;
       setMarquee(null);
       const pts = Array.from(activePointersRef.current.values());
       pinchStateRef.current = {
@@ -1081,6 +1168,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
     if (activeTool === 'draw') {
       const startBeat = snapBeat(rawBeat);
+      const currLayer = layerMap.get(activeLayerId);
+      if (currLayer?.locked || isBeatInLockedSection(startBeat, sections, beatsPerBar)) {
+        return;
+      }
+
       const id = makeId('n');
       const newNote: NoteItem = {
         id,
@@ -1090,8 +1182,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         velocity: 0.85,
         layerId: activeLayerId,
       };
-      onChangeNotes((prev) => [...prev, newNote]);
-      setSelectedIds(new Set([id]));
+      preDragNotesRef.current = notes;
+      didDragMutateRef.current = true;
+      onChangeNotes((prev) => [...prev, newNote], { recordHistory: false });
+      if (isNoteSelectable(newNote, layerMap, sections, beatsPerBar)) {
+        setSelectedIds(new Set([id]));
+      } else {
+        setSelectedIds(new Set());
+      }
       onAuditionNote(midi, activeLayerId);
 
       gridActionRef.current = {
@@ -1110,9 +1208,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     }
 
     if (activeTool === 'erase') {
-      const hit = findVisibleNoteAt(x, y);
-      if (hit) {
-        onChangeNotes((prev) => prev.filter((n) => n.id !== hit.note.id));
+      preDragNotesRef.current = notes;
+      didDragMutateRef.current = false;
+      const hit = findVisibleNoteAt(x, y, false);
+      if (hit && !isNoteLocked(hit.note, layerMap, sections, beatsPerBar)) {
+        didDragMutateRef.current = true;
+        onChangeNotes((prev) => prev.filter((n) => n.id !== hit.note.id), {
+          recordHistory: false,
+        });
         setSelectedIds((prev) => {
           const next = new Set(prev);
           next.delete(hit.note.id);
@@ -1132,7 +1235,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     }
 
     if (activeTool === 'move') {
-      const hit = findVisibleNoteAt(x, y);
+      const hit = findVisibleNoteAt(x, y, true);
       if (!hit) {
         setSelectedIds(new Set());
         return;
@@ -1144,9 +1247,15 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         setSelectedIds(activeSel);
       }
 
+      onAuditionNote(hit.note.midi, hit.note.layerId);
+
+      if (isNoteLocked(hit.note, layerMap, sections, beatsPerBar)) {
+        return;
+      }
+
       const origPositions = new Map<string, { startBeat: number; midi: number; duration: number }>();
       for (const n of notes) {
-        if (activeSel.has(n.id)) {
+        if (activeSel.has(n.id) && !isNoteLocked(n, layerMap, sections, beatsPerBar)) {
           origPositions.set(n.id, {
             startBeat: n.startBeat,
             midi: n.midi,
@@ -1154,8 +1263,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           });
         }
       }
+      if (origPositions.size === 0) return;
 
-      onAuditionNote(hit.note.midi, hit.note.layerId);
+      preDragNotesRef.current = notes;
+      didDragMutateRef.current = false;
 
       gridActionRef.current = {
         type: hit.onResizeEdge ? 'resize' : 'move',
@@ -1174,7 +1285,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     }
 
     if (activeTool === 'select') {
-      const hit = findVisibleNoteAt(x, y);
+      const hit = findVisibleNoteAt(x, y, true);
       if (hit) {
         const mode: SelectSubMode = e.altKey
           ? 'subtract'
@@ -1260,16 +1371,20 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     if (action.type === 'draw' && action.noteId && action.startBeat !== undefined) {
       const endBeat = Math.max(action.startBeat + snapStep, Math.round(rawBeat / snapStep) * snapStep);
       const dur = Math.max(snapStep, Number((endBeat - action.startBeat).toFixed(4)));
-      onChangeNotes((prev) =>
-        prev.map((n) => (n.id === action.noteId ? { ...n, duration: dur } : n)),
+      onChangeNotes(
+        (prev) => prev.map((n) => (n.id === action.noteId ? { ...n, duration: dur } : n)),
+        { recordHistory: false },
       );
       return;
     }
 
     if (action.type === 'erase') {
-      const hit = findVisibleNoteAt(x, y);
-      if (hit) {
-        onChangeNotes((prev) => prev.filter((n) => n.id !== hit.note.id));
+      const hit = findVisibleNoteAt(x, y, false);
+      if (hit && !isNoteLocked(hit.note, layerMap, sections, beatsPerBar)) {
+        didDragMutateRef.current = true;
+        onChangeNotes((prev) => prev.filter((n) => n.id !== hit.note.id), {
+          recordHistory: false,
+        });
       }
       return;
     }
@@ -1282,31 +1397,41 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     ) {
       const dBeat = Math.round((rawBeat - action.startBeat) / snapStep) * snapStep;
       const dMidi = midi - action.startMidi;
-      onChangeNotes((prev) =>
-        prev.map((n) => {
-          const orig = action.origPositions?.get(n.id);
-          if (!orig) return n;
-          return {
-            ...n,
-            startBeat: Math.max(0, Math.min(totalBeats - 0.125, Number((orig.startBeat + dBeat).toFixed(4)))),
-            midi: Math.max(MIN_MIDI, Math.min(MAX_MIDI, orig.midi + dMidi)),
-          };
-        }),
+      if (dBeat !== 0 || dMidi !== 0) {
+        didDragMutateRef.current = true;
+      }
+      onChangeNotes(
+        (prev) =>
+          prev.map((n) => {
+            const orig = action.origPositions?.get(n.id);
+            if (!orig) return n;
+            return {
+              ...n,
+              startBeat: Math.max(0, Math.min(totalBeats - 0.125, Number((orig.startBeat + dBeat).toFixed(4)))),
+              midi: Math.max(MIN_MIDI, Math.min(MAX_MIDI, orig.midi + dMidi)),
+            };
+          }),
+        { recordHistory: false },
       );
       return;
     }
 
     if (action.type === 'resize' && action.origPositions && action.startBeat !== undefined) {
       const dBeat = Math.round((rawBeat - action.startBeat) / snapStep) * snapStep;
-      onChangeNotes((prev) =>
-        prev.map((n) => {
-          const orig = action.origPositions?.get(n.id);
-          if (!orig) return n;
-          return {
-            ...n,
-            duration: Math.max(snapStep, Number((orig.duration + dBeat).toFixed(4))),
-          };
-        }),
+      if (dBeat !== 0) {
+        didDragMutateRef.current = true;
+      }
+      onChangeNotes(
+        (prev) =>
+          prev.map((n) => {
+            const orig = action.origPositions?.get(n.id);
+            if (!orig) return n;
+            return {
+              ...n,
+              duration: Math.max(snapStep, Number((orig.duration + dBeat).toFixed(4))),
+            };
+          }),
+        { recordHistory: false },
       );
       return;
     }
@@ -1331,6 +1456,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
       const matchedIds = sortedRenderNotes
         .filter((n) => {
+          if (!isNoteSelectable(n, layerMap, sections, beatsPerBar)) return false;
           const rect = getNoteVisualRect(n);
           const overlapsX = rect.x + rect.w >= minX && rect.x <= maxX;
           const overlapsY = rect.y + rect.h >= minY && rect.y <= maxY;
@@ -1361,6 +1487,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       setMarquee(null);
     }
 
+    if (preDragNotesRef.current && didDragMutateRef.current) {
+      onRecordHistory(preDragNotesRef.current);
+    }
+    preDragNotesRef.current = null;
+    didDragMutateRef.current = false;
     gridActionRef.current = null;
   };
 
@@ -1512,9 +1643,16 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               >
                 <span
                   className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: activeLayer.color }}
+                  style={{
+                    backgroundColor: activeLayer.locked
+                      ? darkenHexColor(activeLayer.color, 0.38)
+                      : activeLayer.color,
+                  }}
                 />
                 <span className="max-w-[100px] truncate">{activeLayer.name}</span>
+                {activeLayer.locked && (
+                  <SvgLock className="w-3 h-3 text-amber-400 shrink-0" />
+                )}
               </button>
             )}
 
@@ -1546,6 +1684,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             hasSelection={selectedIds.size > 0}
             hasClipboard={clipboard.length > 0}
             onDeleteSelected={handleDeleteSelected}
+            onUndo={onUndo}
+            onRedo={onRedo}
+            canUndo={canUndo}
+            canRedo={canRedo}
           />
         </div>
       </div>

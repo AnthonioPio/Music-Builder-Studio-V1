@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { audioEngine } from '../audio/AudioEngine';
 import { getEffectDefinition, getInstrumentDefinition } from '../constants/audioCatalog';
 import type {
-  CustomToneEffect,
   InstrumentId,
   Layer,
   MixerTool,
@@ -17,13 +16,11 @@ import {
   buildDefaultToneGraph,
   customEffectToToneGraph,
   distanceToCubicBezier,
-  extractCustomEffectFromGraph,
   getDefaultEffectParams,
   syncToneGraphWithLayers,
   wouldCreateCycle,
 } from '../utils/toneGraph';
 import {
-  SvgCheck,
   SvgEffects,
   SvgInspector,
   SvgInstrument,
@@ -41,11 +38,18 @@ const MAX_ZOOM = 2.0;
 
 interface ToneMixerViewProps {
   project: ProjectData;
-  onChangeToneGraph: (updater: (prev: ToneGraph) => ToneGraph) => void;
+  onChangeToneGraph: (
+    updater: (prev: ToneGraph) => ToneGraph,
+    options?: { recordHistory?: boolean; coalesceKey?: string },
+  ) => void;
+  onRecordHistory: (snapshotGraph: ToneGraph, coalesceKey?: string) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
   onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
   onChangeMasterVolume: (vol: number) => void;
   onAuditionLayer: (layerId: string) => void;
-  onSaveCustomEffect: (effect: CustomToneEffect) => void;
   onDeleteCustomEffect: (id: string) => void;
   onApplyCustomEffectToLayer: (customEffectId: string, layerId: string) => void;
   onTogglePlayStop: () => void;
@@ -91,10 +95,14 @@ function buildCablePath(x1: number, y1: number, x2: number, y2: number): string 
 export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
   project,
   onChangeToneGraph,
+  onRecordHistory,
+  onUndo,
+  onRedo,
+  canUndo,
+  canRedo,
   onUpdateLayer,
   onChangeMasterVolume,
   onAuditionLayer,
-  onSaveCustomEffect,
   onDeleteCustomEffect,
   onApplyCustomEffectToLayer,
   onTogglePlayStop,
@@ -144,6 +152,8 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const dragNodesRef = useRef<DragNodesState | null>(null);
+  const preDragGraphRef = useRef<ToneGraph | null>(null);
+  const didDragNodeMutateRef = useRef(false);
   const panDragRef = useRef<{
     startClientX: number;
     startClientY: number;
@@ -265,11 +275,18 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
   );
 
   const handleUpdateNode = useCallback(
-    (id: string, patch: Partial<ToneGraphNode>) => {
-      onChangeToneGraph((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)),
-      }));
+    (
+      id: string,
+      patch: Partial<ToneGraphNode>,
+      options?: { recordHistory?: boolean; coalesceKey?: string },
+    ) => {
+      onChangeToneGraph(
+        (prev) => ({
+          ...prev,
+          nodes: prev.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)),
+        }),
+        options,
+      );
     },
     [onChangeToneGraph],
   );
@@ -414,30 +431,11 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
     setWiringSourceNodeId(null);
   }, [onChangeToneGraph, project.layers]);
 
-  const handleSaveCustomEffectFromGraph = useCallback(
-    (name: string, useSelectionOnly: boolean): boolean => {
-      const extracted = extractCustomEffectFromGraph(
-        graph,
-        name,
-        useSelectionOnly ? selectedNodeIds : undefined,
-      );
-      if (!extracted) return false;
-      onSaveCustomEffect(extracted);
-      return true;
-    },
-    [graph, onSaveCustomEffect, selectedNodeIds],
-  );
-
   const handlePreviewMix = useCallback(
     (instrumentId: InstrumentId) => {
-      const tempFx = extractCustomEffectFromGraph(
-        graph,
-        'Preview Mix',
-        undefined,
-      ) ?? undefined;
-      void audioEngine.auditionToneMix(60, instrumentId, tempFx, project, 0.7);
+      void audioEngine.auditionToneGraph(60, instrumentId, project, undefined, 0.7);
     },
-    [graph, project],
+    [project],
   );
 
   const handleLoadCustomEffectToGraph = useCallback(
@@ -521,6 +519,20 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
       }
 
       const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          onRedo();
+        } else {
+          onUndo();
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'y') {
+        e.preventDefault();
+        onRedo();
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && key === 'c') {
         e.preventDefault();
         handleCopy();
@@ -577,7 +589,9 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
     handleSelectAll,
     handleZoomIn,
     handleZoomOut,
+    onRedo,
     onTogglePlayStop,
+    onUndo,
   ]);
 
   const handleCanvasWheel = useCallback(
@@ -661,6 +675,8 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
     // 2-finger pinch / pan gesture
     if (pointersRef.current.size === 2) {
       dragNodesRef.current = null;
+      preDragGraphRef.current = null;
+      didDragNodeMutateRef.current = false;
       panDragRef.current = null;
       setPendingWire(null);
       setMarquee(null);
@@ -778,18 +794,28 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
       const dx = world.x - dragNodesRef.current.startWorldX;
       const dy = world.y - dragNodesRef.current.startWorldY;
       const initPos = dragNodesRef.current.initialPositions;
-      onChangeToneGraph((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((n) => {
-          const orig = initPos.get(n.id);
-          if (!orig) return n;
-          return {
-            ...n,
-            x: Math.round(orig.x + dx),
-            y: Math.round(orig.y + dy),
-          };
-        }),
-      }));
+      onChangeToneGraph(
+        (prev) => {
+          let moved = false;
+          const nextNodes = prev.nodes.map((n) => {
+            const orig = initPos.get(n.id);
+            if (!orig) return n;
+            const nx = Math.round(orig.x + dx);
+            const ny = Math.round(orig.y + dy);
+            if (nx !== n.x || ny !== n.y) {
+              moved = true;
+              return { ...n, x: nx, y: ny };
+            }
+            return n;
+          });
+          if (moved) {
+            didDragNodeMutateRef.current = true;
+            return { ...prev, nodes: nextNodes };
+          }
+          return prev;
+        },
+        { recordHistory: false },
+      );
       return;
     }
 
@@ -814,7 +840,12 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
     }
 
     if (dragNodesRef.current) {
+      if (preDragGraphRef.current && didDragNodeMutateRef.current) {
+        onRecordHistory(preDragGraphRef.current);
+      }
       dragNodesRef.current = null;
+      preDragGraphRef.current = null;
+      didDragNodeMutateRef.current = false;
     }
 
     if (pendingWire) {
@@ -931,6 +962,8 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
           initialPositions.set(n.id, { x: n.x, y: n.y });
         }
       }
+      preDragGraphRef.current = graph;
+      didDragNodeMutateRef.current = false;
       dragNodesRef.current = {
         startWorldX: world.x,
         startWorldY: world.y,
@@ -1318,19 +1351,6 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
           </div>
 
           <div className="pointer-events-auto flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedNodeIds(new Set());
-                setSelectedEdgeId(null);
-                setInspectorOpen(true);
-              }}
-              className="h-9 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold flex items-center gap-1.5 shadow-lg cursor-pointer"
-            >
-              <SvgCheck className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Save as Custom FX</span>
-              <span className="sm:hidden">Save FX</span>
-            </button>
 
             <button
               type="button"
@@ -1374,6 +1394,10 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
           hasSelection={selectedNodeIds.size > 0 || selectedEdgeId !== null}
           hasClipboard={clipboard !== null && clipboard.nodes.length > 0}
           onDeleteSelected={handleDeleteSelected}
+          onUndo={onUndo}
+          onRedo={onRedo}
+          canUndo={canUndo}
+          canRedo={canRedo}
         />
       </div>
 
@@ -1396,7 +1420,6 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
         onDeleteEdge={handleDeleteEdge}
         onAuditionLayer={onAuditionLayer}
         onPreviewMix={handlePreviewMix}
-        onSaveCustomEffect={handleSaveCustomEffectFromGraph}
         onApplyCustomEffectToLayer={onApplyCustomEffectToLayer}
         onLoadCustomEffectToGraph={handleLoadCustomEffectToGraph}
         onDeleteCustomEffect={onDeleteCustomEffect}

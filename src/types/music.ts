@@ -60,6 +60,7 @@ export interface Layer {
   volume: number;
   muted: boolean;
   hidden: boolean;
+  locked?: boolean;
 }
 
 export interface Section {
@@ -70,6 +71,7 @@ export interface Section {
   color: string;
   enabled?: boolean;
   volume?: number;
+  locked?: boolean;
 }
 
 export interface BarFade {

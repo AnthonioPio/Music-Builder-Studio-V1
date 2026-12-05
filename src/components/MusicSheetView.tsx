@@ -1,5 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { midiToNoteName } from '../constants/audioCatalog';
+import {
+  darkenHexColor,
+  isNoteLocked,
+  isNoteSelectable,
+  midiToNoteName,
+} from '../constants/audioCatalog';
 import type { Layer, NoteItem, ProjectData } from '../types/music';
 import {
   AccidentalChoice,
@@ -8,7 +13,7 @@ import {
   NoteDurationValue,
 } from '../utils/musicNotation';
 import { exportSvgSheetsToPdf } from '../utils/pdfExporter';
-import { SvgClear, SvgDownload, SvgDraw, SvgErase, SvgSelect } from './Icons';
+import { SvgClear, SvgDownload, SvgDraw, SvgErase, SvgLock, SvgSelect } from './Icons';
 import { LayerSheetPage, SheetTool } from './LayerSheetPage';
 
 interface MusicSheetViewProps {
@@ -95,17 +100,38 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
     return visibleLayers.filter((l) => l.id === selectedSheetLayerId);
   }, [selectedSheetLayerId, visibleLayers]);
 
+  const layerMap = useMemo(
+    () => new Map(project.layers.map((l) => [l.id, l])),
+    [project.layers],
+  );
+
   const selectedNote = useMemo(
     () => project.notes.find((n) => n.id === selectedNoteId) ?? null,
     [project.notes, selectedNoteId],
   );
 
+  // Auto-deselect if selected note's layer becomes muted/hidden or its section becomes disabled
+  useEffect(() => {
+    if (!selectedNoteId) return;
+    if (
+      !selectedNote ||
+      !isNoteSelectable(selectedNote, layerMap, project.sections, project.beatsPerBar)
+    ) {
+      setSelectedNoteId(null);
+    }
+  }, [selectedNoteId, selectedNote, layerMap, project.sections, project.beatsPerBar]);
+
   const selectedNoteLayer = useMemo(
+    () => (selectedNote ? layerMap.get(selectedNote.layerId) ?? null : null),
+    [layerMap, selectedNote],
+  );
+
+  const selectedNoteLocked = useMemo(
     () =>
       selectedNote
-        ? project.layers.find((l) => l.id === selectedNote.layerId) ?? null
-        : null,
-    [project.layers, selectedNote],
+        ? isNoteLocked(selectedNote, layerMap, project.sections, project.beatsPerBar)
+        : false,
+    [selectedNote, layerMap, project.sections, project.beatsPerBar],
   );
 
   return (
@@ -169,7 +195,7 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
               title={d.title}
               onClick={() => {
                 setInsertDuration(d.val);
-                if (tool === 'select' && selectedNote) {
+                if (tool === 'select' && selectedNote && !selectedNoteLocked) {
                   onChangeNotes((prev) =>
                     prev.map((n) =>
                       n.id === selectedNote.id ? { ...n, duration: d.val } : n,
@@ -304,9 +330,14 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
             >
               <span
                 className="w-2.5 h-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: layer.color }}
+                style={{
+                  backgroundColor: layer.locked
+                    ? darkenHexColor(layer.color, 0.38)
+                    : layer.color,
+                }}
               />
               <span>{layer.name}</span>
+              {layer.locked && <SvgLock className="w-3 h-3 text-amber-400" />}
               {layer.muted && (
                 <span className="text-[10px] text-rose-300">(Muted)</span>
               )}
@@ -331,41 +362,53 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
           <span className="font-mono-tabular text-slate-300 whitespace-nowrap">
             Beat {Number(selectedNote.startBeat.toFixed(2))} ({selectedNote.duration}b)
           </span>
+          {selectedNoteLocked && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-semibold">
+              <SvgLock className="w-3 h-3" />
+              Locked
+            </span>
+          )}
 
           <div className="flex items-center gap-1 ml-2 shrink-0">
             <button
               type="button"
+              disabled={selectedNoteLocked}
               onClick={() => {
+                if (selectedNoteLocked) return;
                 const nextMidi = Math.max(24, selectedNote.midi - 1);
                 onChangeNotes((prev) =>
                   prev.map((n) => (n.id === selectedNote.id ? { ...n, midi: nextMidi } : n)),
                 );
                 onAuditionNote(nextMidi, selectedNote.layerId);
               }}
-              className="h-8 px-2.5 rounded bg-[#0B0E14] hover:bg-[#232B3E] text-slate-200 border border-white/[0.08] cursor-pointer"
+              className="h-8 px-2.5 rounded bg-[#0B0E14] hover:bg-[#232B3E] text-slate-200 border border-white/[0.08] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
             >
               -1 st
             </button>
             <button
               type="button"
+              disabled={selectedNoteLocked}
               onClick={() => {
+                if (selectedNoteLocked) return;
                 const nextMidi = Math.min(107, selectedNote.midi + 1);
                 onChangeNotes((prev) =>
                   prev.map((n) => (n.id === selectedNote.id ? { ...n, midi: nextMidi } : n)),
                 );
                 onAuditionNote(nextMidi, selectedNote.layerId);
               }}
-              className="h-8 px-2.5 rounded bg-[#0B0E14] hover:bg-[#232B3E] text-slate-200 border border-white/[0.08] cursor-pointer"
+              className="h-8 px-2.5 rounded bg-[#0B0E14] hover:bg-[#232B3E] text-slate-200 border border-white/[0.08] disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
             >
               +1 st
             </button>
             <button
               type="button"
+              disabled={selectedNoteLocked}
               onClick={() => {
+                if (selectedNoteLocked) return;
                 onChangeNotes((prev) => prev.filter((n) => n.id !== selectedNote.id));
                 setSelectedNoteId(null);
               }}
-              className="h-8 px-2.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 flex items-center gap-1 cursor-pointer ml-1"
+              className="h-8 px-2.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 flex items-center gap-1 disabled:opacity-40 disabled:pointer-events-none cursor-pointer ml-1"
             >
               <SvgClear className="w-3.5 h-3.5" />
               <span>Delete</span>

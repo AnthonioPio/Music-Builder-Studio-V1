@@ -14,7 +14,7 @@ import type {
   ToneGraphNode,
 } from '../types/music';
 import { getDefaultEffectParams, wouldCreateCycle } from '../utils/toneGraph';
-import { SvgCheck, SvgClear, SvgClose, SvgPlay, SvgPlus } from './Icons';
+import { SvgClear, SvgClose, SvgPlay, SvgPlus } from './Icons';
 
 interface ToneMixerInspectorProps {
   isOpen: boolean;
@@ -26,7 +26,11 @@ interface ToneMixerInspectorProps {
   masterVolume: number;
   selectedNodeIds: Set<string>;
   selectedEdgeId: string | null;
-  onUpdateNode: (id: string, patch: Partial<ToneGraphNode>) => void;
+  onUpdateNode: (
+    id: string,
+    patch: Partial<ToneGraphNode>,
+    options?: { recordHistory?: boolean; coalesceKey?: string },
+  ) => void;
   onDeleteNode: (id: string) => void;
   onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
   onChangeMasterVolume: (vol: number) => void;
@@ -34,7 +38,6 @@ interface ToneMixerInspectorProps {
   onDeleteEdge: (edgeId: string) => void;
   onAuditionLayer: (layerId: string) => void;
   onPreviewMix: (instrumentId: InstrumentId) => void;
-  onSaveCustomEffect: (name: string, useSelectionOnly: boolean) => boolean;
   onApplyCustomEffectToLayer: (customEffectId: string, layerId: string) => void;
   onLoadCustomEffectToGraph: (customEffectId: string) => void;
   onDeleteCustomEffect: (customEffectId: string) => void;
@@ -60,7 +63,6 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
   onDeleteEdge,
   onAuditionLayer,
   onPreviewMix,
-  onSaveCustomEffect,
   onApplyCustomEffectToLayer,
   onLoadCustomEffectToGraph,
   onDeleteCustomEffect,
@@ -71,19 +73,13 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
   const [previewInstrumentId, setPreviewInstrumentId] = useState<InstrumentId>(
     layers[0]?.instrumentId ?? 'piano',
   );
-  const [customEffectName, setCustomEffectName] = useState<string>('');
-  const [useSelectionOnly, setUseSelectionOnly] = useState<boolean>(false);
   const [applyTargetLayerId, setApplyTargetLayerId] = useState<string>(
     layers[0]?.id ?? '',
   );
-  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
   const selectedNodes = nodes.filter((n) => selectedNodeIds.has(n.id));
-  const selectedProcessingCount = selectedNodes.filter(
-    (n) => n.type !== 'layerSource' && n.type !== 'master',
-  ).length;
   const totalProcessingCount = nodes.filter(
     (n) => n.type !== 'layerSource' && n.type !== 'master',
   ).length;
@@ -116,22 +112,6 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
     ? applyTargetLayerId
     : layers[0]?.id ?? '';
 
-  const handleSaveSubmit = () => {
-    const fallbackName = `Custom Tone ${customEffects.length + 1}`;
-    const ok = onSaveCustomEffect(
-      customEffectName.trim() || fallbackName,
-      useSelectionOnly && selectedProcessingCount > 0,
-    );
-    if (ok) {
-      setCustomEffectName('');
-      setSaveFeedback('Saved! Apply it below or from Instruments / Effects.');
-      window.setTimeout(() => setSaveFeedback(null), 3200);
-    } else {
-      setSaveFeedback('Add at least one effect, gain, or oscillator node to save.');
-      window.setTimeout(() => setSaveFeedback(null), 3200);
-    }
-  };
-
   return (
     <>
       <div
@@ -150,7 +130,7 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
               ? 'Node Inspector'
               : selectedEdge
                 ? 'Cable Inspector'
-                : 'Tone Mix & Custom FX'}
+                : 'Tone Mixer'}
           </h2>
           <button
             type="button"
@@ -163,18 +143,22 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto studio-scroll p-3.5 space-y-4">
-          {/* Save Mixed Tone as Custom Effect (always reachable) */}
-          <section className="bg-[#0B0E14] rounded-xl p-3.5 border border-amber-500/25 space-y-3">
+          {/* Direct Live Output Preview */}
+          <section className="bg-[#0B0E14] rounded-xl p-3.5 border border-emerald-500/25 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-amber-300">
-                Save Mix as Custom Effect
+              <span className="text-xs font-semibold text-emerald-300">
+                Direct Live Output
               </span>
               <span className="text-[11px] font-mono-tabular text-slate-400">
                 {totalProcessingCount} fx node{totalProcessingCount === 1 ? '' : 's'}
               </span>
             </div>
 
-            {/* Preview Mix on Any Instrument */}
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Connected nodes and cables shape playback, auditioning, and WAV export directly in real time—no saving needed.
+            </p>
+
+            {/* Preview Graph Output on Any Instrument */}
             <div className="flex items-center gap-1.5">
               <select
                 value={previewInstrumentId}
@@ -191,52 +175,11 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
               <button
                 type="button"
                 onClick={() => onPreviewMix(previewInstrumentId)}
-                className="h-9 px-3 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.1] text-amber-300 text-xs font-medium flex items-center gap-1.5 shrink-0 cursor-pointer"
+                className="h-9 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
               >
                 <SvgPlay className="w-3.5 h-3.5" />
                 <span>Preview</span>
               </button>
-            </div>
-
-            <div className="space-y-2">
-              <input
-                type="text"
-                value={customEffectName}
-                onChange={(e) => setCustomEffectName(e.target.value)}
-                placeholder={`Effect name (e.g. Custom Tone ${customEffects.length + 1})`}
-                aria-label="Custom Effect Name"
-                className="w-full h-9 px-2.5 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-500"
-              />
-
-              {selectedProcessingCount > 0 && (
-                <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={useSelectionOnly}
-                    onChange={(e) => setUseSelectionOnly(e.target.checked)}
-                    className="w-4 h-4 accent-amber-500 cursor-pointer"
-                  />
-                  <span>
-                    Save only selected nodes ({selectedProcessingCount})
-                  </span>
-                </label>
-              )}
-
-              <button
-                type="button"
-                onClick={handleSaveSubmit}
-                disabled={totalProcessingCount === 0}
-                className="w-full h-9 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <SvgCheck className="w-3.5 h-3.5" />
-                <span>Save as Custom Effect</span>
-              </button>
-
-              {saveFeedback && (
-                <div className="text-[11px] text-emerald-300 leading-snug">
-                  {saveFeedback}
-                </div>
-              )}
             </div>
           </section>
 
@@ -641,12 +584,16 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
                                 step={step}
                                 value={val}
                                 onChange={(e) =>
-                                  onUpdateNode(primaryNode.id, {
-                                    effectParams: {
-                                      ...params,
-                                      [param.key]: parseFloat(e.target.value),
+                                  onUpdateNode(
+                                    primaryNode.id,
+                                    {
+                                      effectParams: {
+                                        ...params,
+                                        [param.key]: parseFloat(e.target.value),
+                                      },
                                     },
-                                  })
+                                    { coalesceKey: `mixer-node-${primaryNode.id}-${param.key}` },
+                                  )
                                 }
                                 className="studio-slider w-full"
                               />
@@ -675,9 +622,13 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
                         step={0.01}
                         value={primaryNode.gain ?? 1}
                         onChange={(e) =>
-                          onUpdateNode(primaryNode.id, {
-                            gain: parseFloat(e.target.value),
-                          })
+                          onUpdateNode(
+                            primaryNode.id,
+                            {
+                              gain: parseFloat(e.target.value),
+                            },
+                            { coalesceKey: `mixer-node-${primaryNode.id}-gain` },
+                          )
                         }
                         className="studio-slider w-full"
                       />
@@ -697,9 +648,13 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
                         step={0.05}
                         value={primaryNode.pan ?? 0}
                         onChange={(e) =>
-                          onUpdateNode(primaryNode.id, {
-                            pan: parseFloat(e.target.value),
-                          })
+                          onUpdateNode(
+                            primaryNode.id,
+                            {
+                              pan: parseFloat(e.target.value),
+                            },
+                            { coalesceKey: `mixer-node-${primaryNode.id}-pan` },
+                          )
                         }
                         className="studio-slider w-full"
                       />
@@ -755,9 +710,13 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
                         step={1}
                         value={primaryNode.frequency ?? 220}
                         onChange={(e) =>
-                          onUpdateNode(primaryNode.id, {
-                            frequency: parseFloat(e.target.value),
-                          })
+                          onUpdateNode(
+                            primaryNode.id,
+                            {
+                              frequency: parseFloat(e.target.value),
+                            },
+                            { coalesceKey: `mixer-node-${primaryNode.id}-freq` },
+                          )
                         }
                         className="studio-slider w-full"
                       />
@@ -777,9 +736,13 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
                         step={0.01}
                         value={primaryNode.gain ?? 0.12}
                         onChange={(e) =>
-                          onUpdateNode(primaryNode.id, {
-                            gain: parseFloat(e.target.value),
-                          })
+                          onUpdateNode(
+                            primaryNode.id,
+                            {
+                              gain: parseFloat(e.target.value),
+                            },
+                            { coalesceKey: `mixer-node-${primaryNode.id}-oscgain` },
+                          )
                         }
                         className="studio-slider w-full"
                       />

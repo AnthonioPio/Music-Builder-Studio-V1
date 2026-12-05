@@ -7,9 +7,11 @@ import {
   SvgErase,
   SvgPan,
   SvgPaste,
+  SvgRedo,
   SvgSelect,
   SvgSelectAll,
   SvgSubtractSelection,
+  SvgUndo,
   SvgZoomIn,
   SvgZoomOut,
 } from './Icons';
@@ -27,6 +29,10 @@ interface ToneMixerToolbarProps {
   hasSelection: boolean;
   hasClipboard: boolean;
   onDeleteSelected: () => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
 }
 
 export const ToneMixerToolbar: React.FC<ToneMixerToolbarProps> = ({
@@ -42,6 +48,10 @@ export const ToneMixerToolbar: React.FC<ToneMixerToolbarProps> = ({
   hasSelection,
   hasClipboard,
   onDeleteSelected,
+  onUndo,
+  onRedo,
+  canUndo,
+  canRedo,
 }) => {
   const toolButton = (tool: MixerTool, title: string, icon: React.ReactNode) => {
     const active = activeTool === tool;
@@ -133,6 +143,30 @@ export const ToneMixerToolbar: React.FC<ToneMixerToolbarProps> = ({
         {toolButton('select', 'Select / Move / Wire (S)', <SvgSelect className="w-5 h-5" />)}
         {toolButton('erase', 'Erase Node or Cable (E)', <SvgErase className="w-5 h-5" />)}
         {toolButton('pan', 'Pan Graph (H)', <SvgPan className="w-5 h-5" />)}
+
+        <div className="w-px h-6 bg-white/[0.1] mx-0.5 shrink-0" aria-hidden="true" />
+
+        <button
+          type="button"
+          onClick={onUndo}
+          disabled={!canUndo}
+          title="Undo (Ctrl+Z)"
+          aria-label="Undo"
+          className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.08] disabled:opacity-35 disabled:pointer-events-none shrink-0 cursor-pointer"
+        >
+          <SvgUndo className="w-5 h-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onRedo}
+          disabled={!canRedo}
+          title="Redo (Ctrl+Y)"
+          aria-label="Redo"
+          className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.08] disabled:opacity-35 disabled:pointer-events-none shrink-0 cursor-pointer"
+        >
+          <SvgRedo className="w-5 h-5" />
+        </button>
 
         <div className="w-px h-6 bg-white/[0.1] mx-0.5 shrink-0" aria-hidden="true" />
 

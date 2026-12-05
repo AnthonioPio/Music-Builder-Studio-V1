@@ -220,8 +220,25 @@ export class StudioAudioEngine {
   private activeLayerNodes = new Map<string, { gain: GainNode; effect: EffectChainResult }>();
   private activeGraphCleanups: Array<() => void> = [];
   private activeLayerInputs = new Map<string, AudioNode>();
+  private lastLiveRoutingSignature = '';
   private onBeatUpdate: ((beat: number) => void) | null = null;
   private onPlaybackStop: ((resetBeat: number) => void) | null = null;
+
+  private getRoutingSignature(project: ProjectData): string {
+    return JSON.stringify({
+      toneGraph: project.toneGraph ?? null,
+      layers: project.layers.map((l) => ({
+        id: l.id,
+        muted: l.muted,
+        volume: l.volume,
+        effectId: l.effectId,
+        effectEnabled: l.effectEnabled,
+        customEffectId: l.customEffectId ?? null,
+        effectParams: l.effectParams,
+      })),
+      customEffects: project.customEffects ?? [],
+    });
+  }
 
   private async ensureContext(): Promise<AudioContext> {
     if (!this.ctx) {
@@ -259,6 +276,15 @@ export class StudioAudioEngine {
 
     this.projectSnapshot = project;
     this.loopEnabled = loop;
+
+    if (this.isPlaying && this.ctx) {
+      const nextSig = this.getRoutingSignature(project);
+      if (nextSig !== this.lastLiveRoutingSignature) {
+        this.rebuildSessionGraph(this.ctx, project);
+        return;
+      }
+    }
+
     if (this.activeSessionMaster && this.ctx) {
       this.activeSessionMaster.gain.setTargetAtTime(project.masterVolume, this.ctx.currentTime, 0.02);
     }
@@ -373,6 +399,73 @@ export class StudioAudioEngine {
     }, (durationSec + 2.2) * 1000);
   }
 
+  public async auditionToneGraph(
+    midi: number,
+    instrumentId: InstrumentId,
+    project: ProjectData,
+    layerId?: string,
+    durationSec = 0.7,
+  ): Promise<void> {
+    if (this.isPausedForExport) return;
+    const ctx = await this.ensureContext();
+    const now = ctx.currentTime + 0.005;
+
+    const master = ctx.createGain();
+    master.gain.value = project.masterVolume;
+    master.connect(ctx.destination);
+
+    if (project.toneGraph && project.toneGraph.nodes.length > 0) {
+      const built = this.buildGraphOnContext(
+        ctx,
+        project,
+        master,
+        true,
+        now,
+        now + durationSec + 0.4,
+      );
+
+      let targetInput: AudioNode | undefined =
+        layerId ? built.layerInputs.get(layerId) : undefined;
+
+      if (!targetInput) {
+        for (const node of project.toneGraph.nodes) {
+          if (node.type === 'layerSource' && node.enabled && node.layerId) {
+            const candidate = built.layerInputs.get(node.layerId);
+            if (candidate) {
+              targetInput = candidate;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!targetInput) {
+        targetInput = built.layerInputs.values().next().value;
+      }
+
+      scheduleInstrumentNote(
+        ctx,
+        targetInput ?? master,
+        instrumentId,
+        midi,
+        now,
+        durationSec,
+        0.85,
+      );
+
+      window.setTimeout(() => {
+        built.cleanup();
+        master.disconnect();
+      }, (durationSec + 2.2) * 1000);
+      return;
+    }
+
+    scheduleInstrumentNote(ctx, master, instrumentId, midi, now, durationSec, 0.85);
+    window.setTimeout(() => {
+      master.disconnect();
+    }, (durationSec + 2.2) * 1000);
+  }
+
   public async startPlayback(
     project: ProjectData,
     startBeat: number,
@@ -465,6 +558,7 @@ export class StudioAudioEngine {
       this.rafId = null;
     }
     this.teardownSessionGraph();
+    this.lastLiveRoutingSignature = '';
     this.scheduledNoteIds.clear();
   }
 
@@ -642,6 +736,7 @@ export class StudioAudioEngine {
 
   private rebuildSessionGraph(ctx: AudioContext, project: ProjectData): void {
     this.teardownSessionGraph();
+    this.lastLiveRoutingSignature = this.getRoutingSignature(project);
     const master = ctx.createGain();
     master.gain.value = project.masterVolume;
     master.connect(ctx.destination);

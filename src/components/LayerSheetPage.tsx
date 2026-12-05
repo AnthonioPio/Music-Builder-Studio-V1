@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  darkenHexColor,
   getEffectDefinition,
   getInstrumentDefinition,
+  isBeatInDisabledSection,
+  isBeatInLockedSection,
 } from '../constants/audioCatalog';
 import type { Layer, NoteItem, ProjectData } from '../types/music';
 import {
@@ -16,7 +19,7 @@ import {
 } from '../utils/musicNotation';
 import { makeId } from '../utils/projectStorage';
 import { exportSvgSheetsToPdf } from '../utils/pdfExporter';
-import { SvgDownload, SvgMute, SvgVolume } from './Icons';
+import { SvgDownload, SvgLock, SvgMute, SvgVolume } from './Icons';
 
 export type SheetTool = 'select' | 'insert' | 'erase';
 
@@ -322,6 +325,9 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
     if (!resolved) return;
 
     if (tool === 'insert') {
+      if (layer.locked || isBeatInLockedSection(resolved.beat, project.sections, beatsPerBar)) {
+        return;
+      }
       const midi = staffStepToMidi(resolved.step, keyFifths, accidentalChoice);
       const newNote: NoteItem = {
         id: makeId('n'),
@@ -332,7 +338,11 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
         layerId: layer.id,
       };
       onChangeNotes((prev) => [...prev, newNote]);
-      onSelectNote(newNote.id);
+      const canSelect =
+        !layer.muted &&
+        !layer.hidden &&
+        !isBeatInDisabledSection(newNote.startBeat, project.sections, beatsPerBar);
+      onSelectNote(canSelect ? newNote.id : null);
       onAuditionNote(midi, layer.id);
     } else if (tool === 'select') {
       onSelectNote(null);
@@ -343,8 +353,18 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
   const handleNoteTap = (e: React.MouseEvent, note: NoteItem) => {
     e.stopPropagation();
     if (tool === 'erase') {
+      if (layer.locked || isBeatInLockedSection(note.startBeat, project.sections, beatsPerBar)) {
+        return;
+      }
       onChangeNotes((prev) => prev.filter((n) => n.id !== note.id));
       if (selectedNoteId === note.id) onSelectNote(null);
+      return;
+    }
+    const selectable =
+      !layer.muted &&
+      !layer.hidden &&
+      !isBeatInDisabledSection(note.startBeat, project.sections, beatsPerBar);
+    if (!selectable) {
       return;
     }
     onSelectNote(note.id);
@@ -400,11 +420,21 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
         <div className="flex items-center gap-2.5 min-w-0">
           <span
             className="w-3 h-3 rounded-full shrink-0"
-            style={{ backgroundColor: layer.color }}
+            style={{
+              backgroundColor: layer.locked
+                ? darkenHexColor(layer.color, 0.38)
+                : layer.color,
+            }}
           />
           <h2 className="text-sm font-semibold text-slate-100 truncate">
             {layer.name}
           </h2>
+          {layer.locked && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-semibold shrink-0">
+              <SvgLock className="w-3 h-3" />
+              Locked
+            </span>
+          )}
           <span className="text-xs text-slate-400 truncate hidden sm:inline">
             · {instName} · {effName} · {layerNotes.length} notes
           </span>
@@ -413,9 +443,10 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            disabled={layer.locked}
             onClick={() => onToggleMute(layer.id, !layer.muted)}
-            title={layer.muted ? 'Unmute Layer' : 'Mute Layer'}
-            className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+            title={layer.locked ? 'Layer is locked' : layer.muted ? 'Unmute Layer' : 'Mute Layer'}
+            className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 disabled:opacity-45 disabled:pointer-events-none cursor-pointer ${
               layer.muted
                 ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
                 : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'

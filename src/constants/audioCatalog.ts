@@ -12,7 +12,9 @@ import type {
   EffectParamValues,
   Layer,
   LayerEffectsMap,
+  NoteItem,
   ProjectData,
+  Section,
 } from '../types/music';
 
 export {
@@ -40,6 +42,82 @@ export function midiToNoteName(midi: number): string {
 export function isBlackKey(midi: number): boolean {
   const pc = ((midi % 12) + 12) % 12;
   return pc === 1 || pc === 3 || pc === 6 || pc === 8 || pc === 10;
+}
+
+export function normalizeHexColor(hex: string, fallback = '#F59E0B'): string {
+  const trimmed = (hex || '').trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed;
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    return `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`;
+  }
+  return fallback;
+}
+
+export function darkenHexColor(hex: string, amount = 0.38): string {
+  const clean = normalizeHexColor(hex).slice(1);
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const factor = Math.max(0, Math.min(1, 1 - amount));
+  const dr = Math.round(r * factor);
+  const dg = Math.round(g * factor);
+  const db = Math.round(b * factor);
+  return `#${dr.toString(16).padStart(2, '0')}${dg.toString(16).padStart(2, '0')}${db.toString(16).padStart(2, '0')}`;
+}
+
+export function isBeatInDisabledSection(
+  beat: number,
+  sections: Section[],
+  beatsPerBar: number,
+): boolean {
+  for (const sec of sections) {
+    if (sec.enabled !== false) continue;
+    const startBeat = (sec.barFrom - 1) * beatsPerBar;
+    const endBeat = sec.barTo * beatsPerBar;
+    if (beat >= startBeat - 0.0001 && beat < endBeat - 0.0001) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isBeatInLockedSection(
+  beat: number,
+  sections: Section[],
+  beatsPerBar: number,
+): boolean {
+  for (const sec of sections) {
+    if (!sec.locked) continue;
+    const startBeat = (sec.barFrom - 1) * beatsPerBar;
+    const endBeat = sec.barTo * beatsPerBar;
+    if (beat >= startBeat - 0.0001 && beat < endBeat - 0.0001) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isNoteSelectable(
+  note: NoteItem,
+  layerMap: Map<string, Layer>,
+  sections: Section[],
+  beatsPerBar: number,
+): boolean {
+  const layer = layerMap.get(note.layerId);
+  if (!layer || layer.hidden || layer.muted) return false;
+  if (isBeatInDisabledSection(note.startBeat, sections, beatsPerBar)) return false;
+  return true;
+}
+
+export function isNoteLocked(
+  note: NoteItem,
+  layerMap: Map<string, Layer>,
+  sections: Section[],
+  beatsPerBar: number,
+): boolean {
+  const layer = layerMap.get(note.layerId);
+  if (layer?.locked) return true;
+  return isBeatInLockedSection(note.startBeat, sections, beatsPerBar);
 }
 
 export const LAYER_COLORS = [
@@ -87,6 +165,7 @@ export function createDefaultLayer(overrides?: Partial<Layer>): Layer {
     volume: overrides?.volume ?? 0.85,
     muted: overrides?.muted ?? false,
     hidden: overrides?.hidden ?? false,
+    locked: overrides?.locked ?? false,
   };
 }
 
@@ -113,6 +192,7 @@ export function createInitialProject(): ProjectData {
         color: SECTION_COLORS[0],
         enabled: true,
         volume: 1,
+        locked: false,
       },
     ],
     barFades: [],
