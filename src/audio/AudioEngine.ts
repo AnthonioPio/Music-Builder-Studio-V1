@@ -1,10 +1,17 @@
 import * as Tone from 'tone';
+import {
+  type BeatSegment,
+  findSegmentForSongBeat,
+  getPlayableBeatSegments,
+  getTotalPlayableBeats,
+  playableOffsetToSongBeat,
+  songBeatToPlayableOffset,
+} from '../constants/audioCatalog';
 import type {
   BarFade,
   CustomToneEffect,
   InstrumentId,
   Layer,
-  NoteItem,
   ProjectData,
 } from '../types/music';
 import { wouldCreateCycle } from '../utils/toneGraph';
@@ -163,39 +170,48 @@ function scheduleBarFadeAutomation(
   barFades: BarFade[],
   beatsPerBar: number,
   bpm: number,
-  windowStartBeat: number,
-  windowEndBeat: number,
+  segments: BeatSegment[],
   baseStartTime: number,
   baseMasterVolume: number,
 ): void {
   const secPerBeat = 60 / bpm;
   gainParam.setValueAtTime(baseMasterVolume, baseStartTime);
 
-  for (const bf of barFades) {
-    const barStartBeat = (bf.bar - 1) * beatsPerBar;
-    const barEndBeat = barStartBeat + beatsPerBar;
-    if (barEndBeat <= windowStartBeat || barStartBeat >= windowEndBeat) continue;
+  for (const seg of segments) {
+    for (const bf of barFades) {
+      const barStartBeat = (bf.bar - 1) * beatsPerBar;
+      const barEndBeat = barStartBeat + beatsPerBar;
+      if (barEndBeat <= seg.startBeat || barStartBeat >= seg.endBeat) continue;
 
-    if (bf.fadeIn && bf.fadeInBeats > 0) {
-      const fadeEndBeat = Math.min(barEndBeat, barStartBeat + bf.fadeInBeats);
-      const t0 = baseStartTime + (barStartBeat - windowStartBeat) * secPerBeat;
-      const t1 = baseStartTime + (fadeEndBeat - windowStartBeat) * secPerBeat;
-      if (t1 > baseStartTime && t0 >= baseStartTime - 0.001) {
-        const safeT0 = Math.max(baseStartTime, t0);
-        gainParam.setValueAtTime(0.001, safeT0);
-        gainParam.linearRampToValueAtTime(baseMasterVolume, Math.max(safeT0 + 0.01, t1));
+      if (bf.fadeIn && bf.fadeInBeats > 0) {
+        const fadeEndBeat = Math.min(barEndBeat, barStartBeat + bf.fadeInBeats);
+        const clampedStart = Math.max(seg.startBeat, barStartBeat);
+        const clampedEnd = Math.min(seg.endBeat, fadeEndBeat);
+        if (clampedEnd > clampedStart) {
+          const t0 = baseStartTime + (seg.playableStart + (clampedStart - seg.startBeat)) * secPerBeat;
+          const t1 = baseStartTime + (seg.playableStart + (clampedEnd - seg.startBeat)) * secPerBeat;
+          if (t1 > baseStartTime && t0 >= baseStartTime - 0.001) {
+            const safeT0 = Math.max(baseStartTime, t0);
+            gainParam.setValueAtTime(0.001, safeT0);
+            gainParam.linearRampToValueAtTime(baseMasterVolume, Math.max(safeT0 + 0.01, t1));
+          }
+        }
       }
-    }
 
-    if (bf.fadeOut && bf.fadeOutBeats > 0) {
-      const fadeStartBeat = Math.max(barStartBeat, barEndBeat - bf.fadeOutBeats);
-      const t0 = baseStartTime + (fadeStartBeat - windowStartBeat) * secPerBeat;
-      const t1 = baseStartTime + (barEndBeat - windowStartBeat) * secPerBeat;
-      if (t1 > baseStartTime) {
-        const safeT0 = Math.max(baseStartTime, t0);
-        gainParam.setValueAtTime(baseMasterVolume, safeT0);
-        gainParam.linearRampToValueAtTime(0.001, Math.max(safeT0 + 0.01, t1));
-        gainParam.setValueAtTime(baseMasterVolume, Math.max(safeT0 + 0.02, t1 + 0.005));
+      if (bf.fadeOut && bf.fadeOutBeats > 0) {
+        const fadeStartBeat = Math.max(barStartBeat, barEndBeat - bf.fadeOutBeats);
+        const clampedStart = Math.max(seg.startBeat, fadeStartBeat);
+        const clampedEnd = Math.min(seg.endBeat, barEndBeat);
+        if (clampedEnd > clampedStart) {
+          const t0 = baseStartTime + (seg.playableStart + (clampedStart - seg.startBeat)) * secPerBeat;
+          const t1 = baseStartTime + (seg.playableStart + (clampedEnd - seg.startBeat)) * secPerBeat;
+          if (t1 > baseStartTime) {
+            const safeT0 = Math.max(baseStartTime, t0);
+            gainParam.setValueAtTime(baseMasterVolume, safeT0);
+            gainParam.linearRampToValueAtTime(0.001, Math.max(safeT0 + 0.01, t1));
+            gainParam.setValueAtTime(baseMasterVolume, Math.max(safeT0 + 0.02, t1 + 0.005));
+          }
+        }
       }
     }
   }
@@ -212,8 +228,10 @@ export class StudioAudioEngine {
   private loopEnabled = false;
   private currentBeat = 0;
   private lastAnchorTime = 0;
-  private lastAnchorBeat = 0;
-  private scheduledUntilBeat = 0;
+  private lastAnchorPlayableBeat = 0;
+  private scheduledUntilPlayableBeat = 0;
+  private activeSegments: BeatSegment[] = [];
+  private totalPlayableBeats = 0;
   private scheduledNoteIds = new Set<string>();
 
   private activeSessionMaster: GainNode | null = null;
@@ -260,18 +278,68 @@ export class StudioAudioEngine {
     return this.isPlaying;
   }
 
+  private computePlayableRange(project: ProjectData): {
+    rangeStart: number;
+    rangeEnd: number;
+    segments: BeatSegment[];
+    totalPlayable: number;
+  } {
+    const totalBeats = project.bars * project.beatsPerBar;
+    const rangeStart = project.isolation.enabled
+      ? Math.min(project.isolation.pointABeat, project.isolation.pointBBeat)
+      : 0;
+    const rangeEnd = project.isolation.enabled
+      ? Math.max(project.isolation.pointABeat, project.isolation.pointBBeat)
+      : totalBeats;
+    const segments = getPlayableBeatSegments(
+      rangeStart,
+      rangeEnd,
+      project.sections,
+      project.beatsPerBar,
+    );
+    const totalPlayable = getTotalPlayableBeats(segments);
+    return { rangeStart, rangeEnd, segments, totalPlayable };
+  }
+
   public updateLiveProject(project: ProjectData, loop: boolean): void {
-    if (
-      this.isPlaying &&
-      this.ctx &&
-      this.projectSnapshot &&
-      this.projectSnapshot.bpm !== project.bpm
-    ) {
+    if (this.isPlaying && this.ctx && this.projectSnapshot) {
       const now = this.ctx.currentTime;
+      const prevProj = this.projectSnapshot;
       const elapsed = Math.max(0, now - this.lastAnchorTime);
-      const prevSecPerBeat = 60 / this.projectSnapshot.bpm;
-      this.lastAnchorBeat = this.lastAnchorBeat + elapsed / prevSecPerBeat;
-      this.lastAnchorTime = now;
+      const prevSecPerBeat = 60 / prevProj.bpm;
+      const currOffset = this.lastAnchorPlayableBeat + elapsed / prevSecPerBeat;
+      const currSongBeat = playableOffsetToSongBeat(currOffset, this.activeSegments);
+
+      const { segments: nextSegments, totalPlayable } = this.computePlayableRange(project);
+      const segmentsChanged =
+        nextSegments.length !== this.activeSegments.length ||
+        nextSegments.some(
+          (seg, i) =>
+            seg.startBeat !== this.activeSegments[i]?.startBeat ||
+            seg.endBeat !== this.activeSegments[i]?.endBeat,
+        );
+
+      if (prevProj.bpm !== project.bpm || segmentsChanged) {
+        this.activeSegments = nextSegments;
+        this.totalPlayableBeats = totalPlayable;
+        if (totalPlayable <= 0.0001) {
+          this.stopPlayback();
+          this.onPlaybackStop?.(currSongBeat);
+          this.projectSnapshot = project;
+          this.loopEnabled = loop;
+          return;
+        }
+        let nextOffset = songBeatToPlayableOffset(currSongBeat, nextSegments);
+        if (nextOffset >= totalPlayable - 0.0001) {
+          nextOffset = loop ? 0 : totalPlayable;
+        }
+        this.lastAnchorPlayableBeat = nextOffset;
+        this.lastAnchorTime = now;
+        this.scheduledUntilPlayableBeat = nextOffset;
+        if (segmentsChanged) {
+          this.scheduledNoteIds.clear();
+        }
+      }
     }
 
     this.projectSnapshot = project;
@@ -476,17 +544,38 @@ export class StudioAudioEngine {
     if (this.isPausedForExport) return;
     this.stopPlayback();
 
+    const { rangeStart, segments, totalPlayable } = this.computePlayableRange(project);
+    const returnTarget = project.isolation.enabled ? rangeStart : startBeat;
+    if (segments.length === 0 || totalPlayable <= 0.0001) {
+      onEnded(returnTarget);
+      return;
+    }
+
+    let startOffset = songBeatToPlayableOffset(startBeat, segments);
+    if (startOffset >= totalPlayable - 0.0001) {
+      if (loop) {
+        startOffset = 0;
+      } else {
+        onEnded(returnTarget);
+        return;
+      }
+    }
+
     const ctx = await this.ensureContext();
     this.projectSnapshot = project;
     this.loopEnabled = loop;
     this.onBeatUpdate = onBeat;
     this.onPlaybackStop = onEnded;
 
+    this.activeSegments = segments;
+    this.totalPlayableBeats = totalPlayable;
+
+    const initialSongBeat = playableOffsetToSongBeat(startOffset, segments);
     this.isPlaying = true;
-    this.currentBeat = startBeat;
-    this.lastAnchorBeat = startBeat;
+    this.currentBeat = initialSongBeat;
+    this.lastAnchorPlayableBeat = startOffset;
     this.lastAnchorTime = ctx.currentTime + 0.04;
-    this.scheduledUntilBeat = startBeat;
+    this.scheduledUntilPlayableBeat = startOffset;
     this.scheduledNoteIds.clear();
 
     this.rebuildSessionGraph(ctx, project);
@@ -503,30 +592,30 @@ export class StudioAudioEngine {
       const proj = this.projectSnapshot;
       const elapsed = Math.max(0, this.ctx.currentTime - this.lastAnchorTime);
       const secPerBeat = 60 / proj.bpm;
-      let beatNow = this.lastAnchorBeat + elapsed / secPerBeat;
+      let offsetNow = this.lastAnchorPlayableBeat + elapsed / secPerBeat;
 
-      const totalBeats = proj.bars * proj.beatsPerBar;
-      const rangeStart = proj.isolation.enabled ? Math.min(proj.isolation.pointABeat, proj.isolation.pointBBeat) : 0;
-      const rangeEnd = proj.isolation.enabled ? Math.max(proj.isolation.pointABeat, proj.isolation.pointBBeat) : totalBeats;
+      const totalPlayableNow = this.totalPlayableBeats;
+      const activeRangeStart = proj.isolation.enabled
+        ? Math.min(proj.isolation.pointABeat, proj.isolation.pointBBeat)
+        : 0;
 
-      if (beatNow >= rangeEnd) {
-        if (this.loopEnabled && rangeEnd > rangeStart) {
-          const span = rangeEnd - rangeStart;
-          const overshoot = (beatNow - rangeStart) % span;
-          beatNow = rangeStart + overshoot;
-          this.lastAnchorBeat = beatNow;
+      if (offsetNow >= totalPlayableNow) {
+        if (this.loopEnabled && totalPlayableNow > 0.0001) {
+          offsetNow = offsetNow % totalPlayableNow;
+          this.lastAnchorPlayableBeat = offsetNow;
           this.lastAnchorTime = this.ctx.currentTime;
-          this.scheduledUntilBeat = beatNow;
+          this.scheduledUntilPlayableBeat = offsetNow;
           this.scheduledNoteIds.clear();
           this.scheduleWindow();
         } else {
-          const returnBeat = proj.isolation.enabled ? rangeStart : startBeat;
+          const returnBeat = proj.isolation.enabled ? activeRangeStart : startBeat;
           this.stopPlayback();
           this.onPlaybackStop?.(returnBeat);
           return;
         }
       }
 
+      const beatNow = playableOffsetToSongBeat(offsetNow, this.activeSegments);
       this.currentBeat = beatNow;
       this.onBeatUpdate?.(beatNow);
       this.rafId = window.requestAnimationFrame(tickRaf);
@@ -537,14 +626,19 @@ export class StudioAudioEngine {
 
   public jumpPlaybackToBeat(beat: number): void {
     if (!this.isPlaying || !this.ctx || !this.projectSnapshot) return;
-    this.lastAnchorBeat = beat;
+    let offset = songBeatToPlayableOffset(beat, this.activeSegments);
+    if (this.totalPlayableBeats > 0 && offset >= this.totalPlayableBeats - 0.0001) {
+      offset = Math.max(0, this.totalPlayableBeats - 0.05);
+    }
+    const mappedBeat = playableOffsetToSongBeat(offset, this.activeSegments);
+    this.lastAnchorPlayableBeat = offset;
     this.lastAnchorTime = this.ctx.currentTime + 0.02;
-    this.scheduledUntilBeat = beat;
+    this.scheduledUntilPlayableBeat = offset;
     this.scheduledNoteIds.clear();
-    this.currentBeat = beat;
+    this.currentBeat = mappedBeat;
     this.rebuildSessionGraph(this.ctx, this.projectSnapshot);
     this.scheduleWindow();
-    this.onBeatUpdate?.(beat);
+    this.onBeatUpdate?.(mappedBeat);
   }
 
   public stopPlayback(): void {
@@ -852,26 +946,26 @@ export class StudioAudioEngine {
 
   private scheduleWindow(): void {
     if (!this.isPlaying || !this.ctx || !this.projectSnapshot) return;
+    if (this.activeSegments.length === 0 || this.totalPlayableBeats <= 0) return;
     const proj = this.projectSnapshot;
     const secPerBeat = 60 / proj.bpm;
     const lookaheadBeats = 0.25 / secPerBeat;
     const elapsed = Math.max(0, this.ctx.currentTime - this.lastAnchorTime);
-    const currentBeat = this.lastAnchorBeat + elapsed / secPerBeat;
+    const currentOffset = this.lastAnchorPlayableBeat + elapsed / secPerBeat;
 
-    const totalBeats = proj.bars * proj.beatsPerBar;
-    const rangeStart = proj.isolation.enabled ? Math.min(proj.isolation.pointABeat, proj.isolation.pointBBeat) : 0;
-    const rangeEnd = proj.isolation.enabled ? Math.max(proj.isolation.pointABeat, proj.isolation.pointBBeat) : totalBeats;
-
-    const windowStart = Math.max(rangeStart, this.scheduledUntilBeat);
-    const windowEnd = Math.min(rangeEnd, currentBeat + lookaheadBeats);
+    const windowStart = Math.max(0, this.scheduledUntilPlayableBeat);
+    const windowEnd = Math.min(this.totalPlayableBeats, currentOffset + lookaheadBeats);
 
     if (windowEnd <= windowStart) return;
 
     const layerMap = new Map(proj.layers.map((l) => [l.id, l]));
 
     for (const note of proj.notes) {
-      if (note.startBeat >= windowStart - 0.0001 && note.startBeat < windowEnd) {
-        const token = `${note.id}_${Math.round(windowStart * 100)}`;
+      const seg = findSegmentForSongBeat(note.startBeat, this.activeSegments);
+      if (!seg) continue;
+
+      const notePlayableStart = seg.playableStart + (note.startBeat - seg.startBeat);
+      if (notePlayableStart >= windowStart - 0.0001 && notePlayableStart < windowEnd) {
         if (this.scheduledNoteIds.has(note.id)) continue;
         const layer = layerMap.get(note.layerId) ?? proj.layers[0];
         if (!layer || layer.muted) continue;
@@ -889,10 +983,11 @@ export class StudioAudioEngine {
         }
         if (!targetInput) continue;
 
-        const noteStartTime = this.lastAnchorTime + (note.startBeat - this.lastAnchorBeat) * secPerBeat;
+        const noteStartTime =
+          this.lastAnchorTime + (notePlayableStart - this.lastAnchorPlayableBeat) * secPerBeat;
         if (noteStartTime < this.ctx.currentTime - 0.05) continue;
 
-        const maxNoteEndBeat = Math.min(note.startBeat + note.duration, rangeEnd);
+        const maxNoteEndBeat = Math.min(note.startBeat + note.duration, seg.endBeat);
         const durSec = Math.max(0.04, (maxNoteEndBeat - note.startBeat) * secPerBeat);
         const fadeMult = this.getFadeMultiplierAtBeat(note.startBeat, proj);
 
@@ -914,11 +1009,10 @@ export class StudioAudioEngine {
           note.velocity * fadeMult,
         );
         this.scheduledNoteIds.add(note.id);
-        void token;
       }
     }
 
-    this.scheduledUntilBeat = windowEnd;
+    this.scheduledUntilPlayableBeat = windowEnd;
   }
 
   public async renderWav(
@@ -932,16 +1026,10 @@ export class StudioAudioEngine {
     try {
       const sampleRate = 44100;
       const secPerBeat = 60 / project.bpm;
-      const totalBeats = project.bars * project.beatsPerBar;
-      const rangeStart = project.isolation.enabled
-        ? Math.min(project.isolation.pointABeat, project.isolation.pointBBeat)
-        : 0;
-      const rangeEnd = project.isolation.enabled
-        ? Math.max(project.isolation.pointABeat, project.isolation.pointBBeat)
-        : totalBeats;
+      const { segments, totalPlayable } = this.computePlayableRange(project);
 
       const tailSeconds = 1.8;
-      const activeBeats = Math.max(1, rangeEnd - rangeStart);
+      const activeBeats = Math.max(0.25, totalPlayable);
       const durationSec = activeBeats * secPerBeat + tailSeconds;
       const totalSamples = Math.ceil(durationSec * sampleRate);
 
@@ -954,8 +1042,7 @@ export class StudioAudioEngine {
         project.barFades,
         project.beatsPerBar,
         project.bpm,
-        rangeStart,
-        rangeEnd,
+        segments,
         0,
         project.masterVolume,
       );
@@ -975,7 +1062,7 @@ export class StudioAudioEngine {
           offlineCtx,
           project,
           masterGain,
-          activeLayerIds.size > 0,
+          activeLayerIds.size > 0 && totalPlayable > 0,
           0,
           activeBeats * secPerBeat,
           activeLayerIds,
@@ -1011,12 +1098,11 @@ export class StudioAudioEngine {
       }
 
       const layerMap = new Map(project.layers.map((l) => [l.id, l]));
-      const filteredNotes = project.notes.filter(
-        (n) => n.startBeat >= rangeStart - 0.0001 && n.startBeat < rangeEnd,
-      );
 
-      for (let i = 0; i < filteredNotes.length; i++) {
-        const note = filteredNotes[i];
+      for (const note of project.notes) {
+        const seg = findSegmentForSongBeat(note.startBeat, segments);
+        if (!seg) continue;
+
         const layer = layerMap.get(note.layerId) ?? project.layers[0];
         if (!layer || !activeLayerIds.has(layer.id)) continue;
 
@@ -1026,8 +1112,8 @@ export class StudioAudioEngine {
         const targetInput = offlineLayerInputs.get(layer.id);
         if (!targetInput) continue;
 
-        const startSec = (note.startBeat - rangeStart) * secPerBeat;
-        const clampedEndBeat = Math.min(note.startBeat + note.duration, rangeEnd);
+        const startSec = (seg.playableStart + (note.startBeat - seg.startBeat)) * secPerBeat;
+        const clampedEndBeat = Math.min(note.startBeat + note.duration, seg.endBeat);
         const durSec = Math.max(0.04, (clampedEndBeat - note.startBeat) * secPerBeat);
 
         let noteDest: AudioNode = targetInput;

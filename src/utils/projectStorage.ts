@@ -126,6 +126,7 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
         barTo: Math.max(1, Number(s.barTo) || 1),
         color: s.color || SECTION_COLORS[idx % SECTION_COLORS.length],
         enabled: s.enabled !== false,
+        skip: Boolean(s.skip),
         volume:
           typeof s.volume === 'number' && !Number.isNaN(s.volume)
             ? Math.max(0, Math.min(1.5, s.volume))

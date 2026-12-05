@@ -21,7 +21,7 @@ import type {
   TimelineTool,
 } from '../types/music';
 import { makeId } from '../utils/projectStorage';
-import { SvgInspector, SvgIsolation, SvgLock } from './Icons';
+import { SvgFollowPlayhead, SvgInspector, SvgIsolation, SvgLock } from './Icons';
 import { TimelineFloatingToolbar } from './TimelineFloatingToolbar';
 import { InspectorTab, TimelineInspector } from './TimelineInspector';
 
@@ -129,6 +129,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   // Start centered around C4 (MIDI 60)
   const [scrollY, setScrollY] = useState<number>(() => Math.max(0, (MAX_MIDI - 72) * ROW_HEIGHT));
   const [snapStep, setSnapStep] = useState<number>(0.25);
+  const [followPlayhead, setFollowPlayhead] = useState<boolean>(true);
 
   const [activeTool, setActiveTool] = useState<TimelineTool>('draw');
   const [selectSubMode, setSelectSubMode] = useState<SelectSubMode>('replace');
@@ -444,6 +445,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         else if (key === 'e') setActiveTool('erase');
         else if (key === 's') setActiveTool('select');
         else if (key === 'h') setActiveTool('pan');
+        else if (key === 'f') setFollowPlayhead((v) => !v);
         else if (key === '=' || key === '+') handleZoom(1.25);
         else if (key === '-') handleZoom(0.8);
       }
@@ -498,9 +500,18 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
       const secEnabled = sec.enabled !== false;
       const secLocked = Boolean(sec.locked);
-      ctx.fillStyle = secEnabled ? `${sec.color}33` : `${sec.color}14`;
+      const secSkipped = Boolean(sec.skip);
+      ctx.fillStyle = secSkipped
+        ? 'rgba(244, 63, 94, 0.16)'
+        : secEnabled
+          ? `${sec.color}33`
+          : `${sec.color}14`;
       ctx.fillRect(drawX, 1, drawW, 14);
-      ctx.fillStyle = secEnabled ? sec.color : `${sec.color}55`;
+      ctx.fillStyle = secSkipped
+        ? '#FB7185'
+        : secEnabled
+          ? sec.color
+          : `${sec.color}55`;
       ctx.fillRect(drawX, 1, drawW, 2);
 
       if (drawW > 24) {
@@ -508,16 +519,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         ctx.beginPath();
         ctx.rect(drawX + 2, 1, drawW - 4, 14);
         ctx.clip();
-        ctx.fillStyle = secEnabled ? '#E2E8F0' : '#94A3B8';
+        ctx.fillStyle = secSkipped ? '#FDA4AF' : secEnabled ? '#E2E8F0' : '#94A3B8';
         ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
         ctx.textBaseline = 'middle';
-        const suffix = secLocked && !secEnabled
-          ? ' (Locked, Off)'
-          : secLocked
-            ? ' (Locked)'
-            : !secEnabled
-              ? ' (Off)'
-              : '';
+        const tags: string[] = [];
+        if (secSkipped) tags.push('Skip');
+        if (!secEnabled) tags.push('Off');
+        if (secLocked) tags.push('Locked');
+        const suffix = tags.length > 0 ? ` (${tags.join(', ')})` : '';
         ctx.fillText(`${sec.name}${suffix}`, drawX + 5, 9);
         ctx.restore();
       }
@@ -876,16 +885,32 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       }
     }
 
-    // 4b. Disabled & Locked section overlay shading
+    // 4b. Skipped, Disabled & Locked section overlay shading
     for (const sec of sections) {
-      if (sec.enabled !== false && !sec.locked) continue;
+      if (sec.enabled !== false && !sec.locked && !sec.skip) continue;
       const secStartX = (sec.barFrom - 1) * beatsPerBar * beatWidth - scrollX;
       const secEndX = sec.barTo * beatsPerBar * beatWidth - scrollX;
       if (secEndX < 0 || secStartX > width) continue;
       const drawX = Math.max(0, secStartX);
       const drawW = Math.min(width, secEndX) - drawX;
       if (drawW <= 0) continue;
-      if (sec.enabled === false) {
+      if (sec.skip) {
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.08)';
+        ctx.fillRect(drawX, 0, drawW, height);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(drawX, 0, drawW, height);
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(251, 113, 133, 0.14)';
+        ctx.lineWidth = 1;
+        for (let hx = drawX - height; hx < drawX + drawW; hx += 18) {
+          ctx.beginPath();
+          ctx.moveTo(hx, height);
+          ctx.lineTo(hx + height, 0);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (sec.enabled === false) {
         ctx.fillStyle = 'rgba(5, 7, 11, 0.42)';
         ctx.fillRect(drawX, 0, drawW, height);
       } else if (sec.locked) {
@@ -1160,6 +1185,33 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     shiftKey: boolean;
     altKey: boolean;
   } | null>(null);
+
+  // Auto-scroll timeline horizontally to keep the playhead visible when Follow is enabled
+  useEffect(() => {
+    if (!isPlaying || !followPlayhead) return;
+    if (gridActionRef.current?.type === 'pan' || activePointersRef.current.size >= 2) return;
+
+    const gridW = Math.max(100, viewportSize.width - labelWidth);
+    const playX = playheadBeat * beatWidth;
+    const leftComfort = scrollX + gridW * 0.06;
+    const rightComfort = scrollX + gridW * 0.85;
+
+    if (playX < leftComfort || playX > rightComfort) {
+      const targetX = Math.max(0, Math.min(maxScrollX, playX - gridW * 0.15));
+      if (Math.abs(targetX - scrollX) > 1) {
+        setScrollX(targetX);
+      }
+    }
+  }, [
+    beatWidth,
+    followPlayhead,
+    isPlaying,
+    labelWidth,
+    maxScrollX,
+    playheadBeat,
+    scrollX,
+    viewportSize.width,
+  ]);
 
   const handleGridPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = e.currentTarget;
@@ -1675,8 +1727,27 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             }`}
           />
 
-          {/* Compact Active Layer & Inspector Toggle Overlay (Top Right of Grid) */}
+          {/* Compact Follow Ruler, Active Layer & Inspector Toggle Overlay (Top Right of Grid) */}
           <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setFollowPlayhead((v) => !v)}
+              aria-pressed={followPlayhead}
+              title={
+                followPlayhead
+                  ? 'Follow ruler during playback: On (F)'
+                  : 'Follow ruler during playback: Off (F)'
+              }
+              className={`h-9 px-2.5 rounded-lg backdrop-blur-md border text-xs font-medium flex items-center gap-1.5 shadow-lg transition-colors cursor-pointer ${
+                followPlayhead
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                  : 'bg-[#131722]/90 border-white/[0.1] text-slate-300 hover:text-white'
+              }`}
+            >
+              <SvgFollowPlayhead className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Follow</span>
+            </button>
+
             {activeLayer && (
               <button
                 type="button"

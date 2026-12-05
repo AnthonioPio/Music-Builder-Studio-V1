@@ -1,4 +1,4 @@
-export type ViewMode = 'timeline' | 'sheet' | 'mixer';
+export type ViewMode = 'timeline' | 'sheet' | 'mixer' | 'piano';
 
 export type TimelineTool = 'draw' | 'move' | 'erase' | 'select' | 'pan';
 
@@ -70,6 +70,7 @@ export interface Section {
   barTo: number;
   color: string;
   enabled?: boolean;
+  skip?: boolean;
   volume?: number;
   locked?: boolean;
 }

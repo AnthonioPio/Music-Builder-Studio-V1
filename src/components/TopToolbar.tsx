@@ -7,6 +7,7 @@ import {
   SvgInstrument,
   SvgLoop,
   SvgMixerView,
+  SvgPianoView,
   SvgPlay,
   SvgReturn,
   SvgSheetView,
@@ -189,7 +190,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         {/* View Switcher */}
         <nav
           aria-label="Workspace Views"
-          className="flex items-center gap-1 p-1 bg-[#0B0E14] rounded-lg border border-white/[0.07] shrink-0"
+          className="flex items-center gap-1 p-1 bg-[#0B0E14] rounded-lg border border-white/[0.07] min-w-0 overflow-x-auto no-scrollbar"
         >
           <button
             type="button"
@@ -226,6 +227,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           >
             <SvgMixerView className="w-3.5 h-4" />
             <span>Tone Mixer</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeView('piano')}
+            className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              viewMode === 'piano'
+                ? 'bg-amber-500 text-slate-950 font-semibold'
+                : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
+            }`}
+          >
+            <SvgPianoView className="w-3.5 h-3.5" />
+            <span>Piano</span>
           </button>
         </nav>
       </div>

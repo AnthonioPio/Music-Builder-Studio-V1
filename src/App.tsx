@@ -5,6 +5,7 @@ import { EffectsModal } from './components/EffectsModal';
 import { InstrumentsModal } from './components/InstrumentsModal';
 import { JsonModal } from './components/JsonModal';
 import { MusicSheetView } from './components/MusicSheetView';
+import { PianoView } from './components/PianoView';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { TimelineView } from './components/TimelineView';
 import { ToneMixerView } from './components/ToneMixerView';
@@ -514,6 +515,7 @@ export default function App() {
         barTo: to,
         color: SECTION_COLORS[idx % SECTION_COLORS.length],
         enabled: true,
+        skip: false,
         volume: 1,
         locked: false,
       };
@@ -558,6 +560,7 @@ export default function App() {
         barTo: targetBar + spanBars,
         color: SECTION_COLORS[project.sections.length % SECTION_COLORS.length],
         enabled: sec.enabled ?? true,
+        skip: Boolean(sec.skip),
         volume: sec.volume ?? 1,
         locked: false,
       };
@@ -964,6 +967,19 @@ export default function App() {
           onApplyCustomEffectToLayer={(cfxId, lid) =>
             handleApplyCustomEffectToLayer(cfxId, lid, true)
           }
+          onTogglePlayStop={handleTogglePlayStop}
+        />
+      )}
+
+      {viewMode === 'piano' && (
+        <PianoView
+          project={project}
+          activeLayerId={activeLayerId}
+          rulerBeat={rulerBeat}
+          playheadBeat={playheadBeat}
+          isPlaying={isPlaying}
+          onSetRulerBeat={handleSetRulerBeat}
+          onAuditionNote={handleAuditionNote}
           onTogglePlayStop={handleTogglePlayStop}
         />
       )}

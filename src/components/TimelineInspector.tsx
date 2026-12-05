@@ -754,6 +754,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                       const defaultCopyDest = Math.min(maxFadeBar, sec.barTo + 1);
                       const destBar = copyTargetBars[sec.id] ?? defaultCopyDest;
                       const isEnabled = sec.enabled !== false;
+                      const isSkipped = Boolean(sec.skip);
                       const isLocked = Boolean(sec.locked);
                       const sectionVolume = typeof sec.volume === 'number' ? sec.volume : 1;
                       const normalizedSecColor = normalizeHexColor(sec.color, '#38BDF8');
@@ -764,15 +765,17 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                           className={`bg-[#0B0E14] rounded-xl p-3 border space-y-2.5 transition-opacity ${
                             isLocked
                               ? 'border-amber-500/35'
-                              : isEnabled
-                                ? 'border-white/[0.07]'
-                                : 'border-white/[0.04] opacity-70'
+                              : isSkipped
+                                ? 'border-rose-500/35 opacity-80'
+                                : isEnabled
+                                  ? 'border-white/[0.07]'
+                                  : 'border-white/[0.04] opacity-70'
                           }`}
                         >
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`w-3 h-3 rounded-sm shrink-0 transition-opacity ${
-                                isEnabled ? 'opacity-100' : 'opacity-35'
+                                isEnabled && !isSkipped ? 'opacity-100' : 'opacity-35'
                               }`}
                               style={{ backgroundColor: normalizedSecColor }}
                             />
@@ -783,7 +786,7 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                               onChange={(e) => onUpdateSection(sec.id, { name: e.target.value })}
                               aria-label="Section name"
                               className={`flex-1 min-w-0 h-8 px-2 rounded-md bg-[#1A202E] border border-white/[0.08] text-xs font-medium disabled:opacity-60 ${
-                                isEnabled ? 'text-slate-100' : 'text-slate-400 line-through'
+                                isEnabled && !isSkipped ? 'text-slate-100' : 'text-slate-400 line-through'
                               }`}
                             />
                             <button
@@ -806,20 +809,6 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                             </button>
                             <button
                               type="button"
-                              disabled={isLocked}
-                              onClick={() => onUpdateSection(sec.id, { enabled: !isEnabled })}
-                              aria-pressed={isEnabled}
-                              title={isEnabled ? 'Disable section playback' : 'Enable section playback'}
-                              className={`h-8 px-2 rounded-md border text-[11px] font-semibold disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors shrink-0 ${
-                                isEnabled
-                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
-                                  : 'bg-[#1A202E] border-white/[0.08] text-slate-400 hover:text-slate-200'
-                              }`}
-                            >
-                              {isEnabled ? 'On' : 'Off'}
-                            </button>
-                            <button
-                              type="button"
                               onClick={() => onJumpToBar(sec.barFrom)}
                               className="h-8 px-2 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-amber-300 cursor-pointer shrink-0"
                             >
@@ -833,6 +822,41 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                               title={isLocked ? 'Unlock section to delete' : 'Delete section'}
                             >
                               <SvgClear className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              disabled={isLocked}
+                              onClick={() => onUpdateSection(sec.id, { enabled: !isEnabled })}
+                              aria-pressed={isEnabled}
+                              title={isEnabled ? 'Mute notes in this section' : 'Enable notes in this section'}
+                              className={`h-8 px-2.5 rounded-md border text-[11px] font-semibold disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors ${
+                                isEnabled
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                                  : 'bg-[#1A202E] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                              }`}
+                            >
+                              {isEnabled ? 'Audio: On' : 'Audio: Muted'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isLocked}
+                              onClick={() => onUpdateSection(sec.id, { skip: !isSkipped })}
+                              aria-pressed={isSkipped}
+                              title={
+                                isSkipped
+                                  ? 'Include this section in playback and WAV render'
+                                  : 'Skip this section completely during playback and WAV render'
+                              }
+                              className={`h-8 px-2.5 rounded-md border text-[11px] font-semibold disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors ${
+                                isSkipped
+                                  ? 'bg-rose-500/20 border-rose-500/45 text-rose-300 hover:bg-rose-500/30'
+                                  : 'bg-[#1A202E] border-white/[0.08] text-slate-300 hover:text-white hover:border-white/20'
+                              }`}
+                            >
+                              {isSkipped ? 'Skipped' : 'Skip on Play'}
                             </button>
                           </div>
 

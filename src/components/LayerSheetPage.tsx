@@ -714,38 +714,37 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                         />
                       )}
 
-                      {sectionHere && (
-                        <g opacity={sectionHere.enabled === false ? 0.45 : 1}>
-                          <rect
-                            x={barX + 18}
-                            y={trebleTopY - 25}
-                            width={Math.min(
-                              barWidth - 20,
-                              (sectionHere.enabled === false
-                                ? `${sectionHere.name} (Off)`
-                                : sectionHere.name
-                              ).length *
-                                6.8 +
-                                12,
-                            )}
-                            height={15}
-                            rx={3}
-                            fill={palette.sectionBg}
-                          />
-                          <text
-                            x={barX + 24}
-                            y={trebleTopY - 14}
-                            fill={palette.sectionText}
-                            fontSize="10"
-                            fontWeight="700"
-                            fontFamily="Plus Jakarta Sans, sans-serif"
-                          >
-                            {sectionHere.enabled === false
-                              ? `${sectionHere.name} (Off)`
-                              : sectionHere.name}
-                          </text>
-                        </g>
-                      )}
+                      {sectionHere && (() => {
+                        const secTags: string[] = [];
+                        if (sectionHere.skip) secTags.push('Skip');
+                        if (sectionHere.enabled === false) secTags.push('Off');
+                        const secLabel =
+                          secTags.length > 0
+                            ? `${sectionHere.name} (${secTags.join(', ')})`
+                            : sectionHere.name;
+                        return (
+                          <g opacity={sectionHere.enabled === false || sectionHere.skip ? 0.45 : 1}>
+                            <rect
+                              x={barX + 18}
+                              y={trebleTopY - 25}
+                              width={Math.min(barWidth - 20, secLabel.length * 6.8 + 12)}
+                              height={15}
+                              rx={3}
+                              fill={palette.sectionBg}
+                            />
+                            <text
+                              x={barX + 24}
+                              y={trebleTopY - 14}
+                              fill={palette.sectionText}
+                              fontSize="10"
+                              fontWeight="700"
+                              fontFamily="Plus Jakarta Sans, sans-serif"
+                            >
+                              {secLabel}
+                            </text>
+                          </g>
+                        );
+                      })()}
 
                       <text
                         x={barX + 3}
