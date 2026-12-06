@@ -72,6 +72,7 @@ const ROW_HEIGHT = 22;
 const LABEL_WIDTH_DESKTOP = 74;
 const LABEL_WIDTH_MOBILE = 58;
 const MIN_BEAT_STEP = 0.03125;
+const MUTED_LAYER_COLOR = '#4B5563';
 const SNAP_STEPS: Array<{ value: number; label: string }> = [
   { value: 1, label: '1 Bt' },
   { value: 0.5, label: '1/2' },
@@ -933,17 +934,24 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const isSelected = selectedIds.has(note.id);
       const isOverlapping = overlappingNoteIds.has(note.id);
       const isActiveLayerNote = note.layerId === activeLayerId;
+      const isMuted = Boolean(layer?.muted);
       const rawColor = layer?.color ?? '#F59E0B';
-      const baseColor = layer?.locked ? darkenHexColor(rawColor, 0.38) : rawColor;
+      const baseColor = isMuted
+        ? layer?.locked
+          ? darkenHexColor(MUTED_LAYER_COLOR, 0.25)
+          : MUTED_LAYER_COLOR
+        : layer?.locked
+          ? darkenHexColor(rawColor, 0.38)
+          : rawColor;
       const radius = 4;
 
       ctx.save();
       ctx.globalAlpha = isOverlapping
-        ? layer?.muted
-          ? 0.22
+        ? isMuted
+          ? 0.42
           : 0.34 + note.velocity * 0.22
-        : layer?.muted
-          ? 0.38
+        : isMuted
+          ? 0.72
           : 0.78 + note.velocity * 0.22;
       ctx.fillStyle = baseColor;
       ctx.beginPath();
@@ -952,7 +960,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
       if (isOverlapping) {
         // Layer-colored outline so stacked transparent notes remain crisp and distinguishable
-        ctx.globalAlpha = layer?.muted ? 0.5 : isActiveLayerNote ? 0.95 : 0.8;
+        ctx.globalAlpha = isMuted ? 0.65 : isActiveLayerNote ? 0.95 : 0.8;
         ctx.strokeStyle = baseColor;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -976,12 +984,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       }
 
       // Highlight top edge
-      ctx.globalAlpha = layer?.muted ? 0.25 : isOverlapping ? 0.55 : 0.85;
+      ctx.globalAlpha = isMuted ? 0.22 : isOverlapping ? 0.55 : 0.85;
       ctx.fillStyle = 'rgba(255,255,255,0.24)';
       ctx.fillRect(x + 2, y + 1, Math.max(2, w - 4), 2);
 
       // Bright onset cap on left edge so note attacks are always clear even when stacked
-      ctx.globalAlpha = layer?.muted ? 0.35 : 0.85;
+      ctx.globalAlpha = isMuted ? 0.35 : 0.85;
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(x + 1.25, y + 1.5, Math.min(2.5, Math.max(1.5, w - 3)), Math.max(2, h - 3));
 
@@ -1000,8 +1008,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
       // Note label when wide enough
       if (w >= 34) {
-        ctx.globalAlpha = layer?.muted ? 0.5 : 0.95;
-        ctx.fillStyle = isOverlapping ? '#F8FAFC' : '#0B0E14';
+        ctx.globalAlpha = isMuted ? 0.8 : 0.95;
+        ctx.fillStyle = isOverlapping || isMuted ? '#E2E8F0' : '#0B0E14';
         ctx.font = '700 10px "JetBrains Mono", monospace';
         ctx.textBaseline = 'middle';
         ctx.fillText(midiToNoteName(note.midi), x + 6, y + h / 2 + 0.5);
@@ -1781,15 +1789,27 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   setInspectorTab('layers');
                   setInspectorOpen(true);
                 }}
-                title="Active layer for new notes"
-                className="h-9 px-2.5 rounded-lg bg-[#131722]/90 backdrop-blur-md border border-white/[0.1] text-xs text-slate-200 flex items-center gap-2 shadow-lg cursor-pointer"
+                title={
+                  activeLayer.muted
+                    ? 'Active layer for new notes (Muted)'
+                    : 'Active layer for new notes'
+                }
+                className={`h-9 px-2.5 rounded-lg backdrop-blur-md border text-xs flex items-center gap-2 shadow-lg cursor-pointer ${
+                  activeLayer.muted
+                    ? 'bg-[#1F242E]/95 border-slate-600/50 text-slate-400'
+                    : 'bg-[#131722]/90 border-white/[0.1] text-slate-200'
+                }`}
               >
                 <span
                   className="w-2.5 h-2.5 rounded-full shrink-0"
                   style={{
-                    backgroundColor: activeLayer.locked
-                      ? darkenHexColor(activeLayer.color, 0.38)
-                      : activeLayer.color,
+                    backgroundColor: activeLayer.muted
+                      ? activeLayer.locked
+                        ? darkenHexColor(MUTED_LAYER_COLOR, 0.25)
+                        : MUTED_LAYER_COLOR
+                      : activeLayer.locked
+                        ? darkenHexColor(activeLayer.color, 0.38)
+                        : activeLayer.color,
                   }}
                 />
                 <span className="max-w-[100px] truncate">{activeLayer.name}</span>

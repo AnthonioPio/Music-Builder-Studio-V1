@@ -5,11 +5,13 @@ import {
   LAYER_COLORS,
   SECTION_COLORS,
 } from '../constants/audioCatalog';
+import { CHRONO_TRIGGER_SAMPLE } from '../constants/sampleProjects';
 import type { ExportableSongJson, Layer, NoteItem, ProjectData } from '../types/music';
 import { syncToneGraphWithLayers } from './toneGraph';
 
 const STORAGE_KEY = 'cadence_studio_projects_v1';
 const ACTIVE_ID_KEY = 'cadence_studio_active_project_v1';
+const SAMPLE_SEED_KEY = 'cadence_studio_sample_ct_seeded_v1';
 
 export function makeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
@@ -19,19 +21,55 @@ export function loadSavedProjects(): ProjectData[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const initial = createInitialProject();
-      saveAllProjects([initial], initial.id);
-      return [initial];
+      const sample = normalizeProject(CHRONO_TRIGGER_SAMPLE);
+      const blank = createInitialProject();
+      saveAllProjects([sample, blank], sample.id);
+      localStorage.setItem(SAMPLE_SEED_KEY, '1');
+      return [sample, blank];
     }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
-      return parsed.map(normalizeProject);
+      let loaded = parsed.map(normalizeProject);
+      let didUpdate = false;
+      if (localStorage.getItem(SAMPLE_SEED_KEY) !== '1') {
+        const sample = normalizeProject(CHRONO_TRIGGER_SAMPLE);
+        const existingIdx = loaded.findIndex((p) => p.id === sample.id);
+        if (existingIdx >= 0) {
+          loaded = loaded.map((p, idx) => (idx === existingIdx ? sample : p));
+        } else {
+          loaded = [sample, ...loaded];
+        }
+        saveAllProjects(loaded, sample.id);
+        localStorage.setItem(SAMPLE_SEED_KEY, '1');
+        didUpdate = true;
+      } else {
+        const sampleIdx = loaded.findIndex(
+          (p) => p.id === CHRONO_TRIGGER_SAMPLE.id && p.name === 'Chrono Trigger OST',
+        );
+        if (sampleIdx >= 0) {
+          loaded = loaded.map((p, idx) =>
+            idx === sampleIdx ? { ...p, name: CHRONO_TRIGGER_SAMPLE.name } : p,
+          );
+          didUpdate = true;
+        }
+      }
+      if (didUpdate) {
+        saveAllProjects(loaded);
+      }
+      return loaded;
     }
   } catch {
     // fallback
   }
-  const initial = createInitialProject();
-  return [initial];
+  const sample = normalizeProject(CHRONO_TRIGGER_SAMPLE);
+  const blank = createInitialProject();
+  saveAllProjects([sample, blank], sample.id);
+  try {
+    localStorage.setItem(SAMPLE_SEED_KEY, '1');
+  } catch {
+    // ignore storage errors
+  }
+  return [sample, blank];
 }
 
 export function saveAllProjects(projects: ProjectData[], activeId?: string): void {

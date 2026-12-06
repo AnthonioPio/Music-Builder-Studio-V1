@@ -22,6 +22,7 @@ import {
 import type {
   BarFade,
   EffectId,
+  ExportableSongJson,
   InstrumentId,
   IsolationRange,
   Layer,
@@ -860,6 +861,24 @@ export default function App() {
     setPlayheadBeat(0);
   }, []);
 
+  const handleLoadSampleProject = useCallback((sample: ExportableSongJson) => {
+    const normalized = normalizeProject(sample);
+    audioEngine.stopPlayback();
+    setIsPlaying(false);
+    setIsPaused(false);
+    setProjects((prev) => {
+      const exists = prev.some((p) => p.id === normalized.id);
+      if (exists) {
+        return prev.map((p) => (p.id === normalized.id ? normalized : p));
+      }
+      return [normalized, ...prev];
+    });
+    setActiveProjectId(normalized.id);
+    setActiveLayerId(normalized.layers[0]?.id ?? 'layer_main');
+    setRulerBeat(0);
+    setPlayheadBeat(0);
+  }, []);
+
   const handleRenameProject = useCallback((id: string, name: string) => {
     setProjects((prev) => prev.map((p) => (p.id === id ? { ...p, name } : p)));
   }, []);
@@ -1084,6 +1103,7 @@ export default function App() {
         activeProjectId={project.id}
         onSelectProject={handleSelectProject}
         onCreateProject={handleCreateProject}
+        onLoadSampleProject={handleLoadSampleProject}
         onRenameProject={handleRenameProject}
         onDuplicateProject={handleDuplicateProject}
         onDeleteProject={handleDeleteProject}

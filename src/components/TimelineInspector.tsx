@@ -35,6 +35,8 @@ import {
 
 export type InspectorTab = 'note' | 'layers' | 'sections';
 
+const MUTED_LAYER_COLOR = '#4B5563';
+
 interface TimelineInspectorProps {
   isOpen: boolean;
   onClose: () => void;
@@ -469,9 +471,14 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                   {layers.map((layer) => {
                     const isActive = layer.id === activeLayerId;
                     const isLocked = Boolean(layer.locked);
-                    const displayColor = isLocked
-                      ? darkenHexColor(layer.color, 0.38)
-                      : layer.color;
+                    const isMuted = Boolean(layer.muted);
+                    const displayColor = isMuted
+                      ? isLocked
+                        ? darkenHexColor(MUTED_LAYER_COLOR, 0.25)
+                        : MUTED_LAYER_COLOR
+                      : isLocked
+                        ? darkenHexColor(layer.color, 0.38)
+                        : layer.color;
                     const normalizedHex = normalizeHexColor(layer.color);
                     const effName =
                       layer.effectId === 'custom' && layer.customEffectId
@@ -483,9 +490,13 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                       <div
                         key={layer.id}
                         className={`rounded-xl p-3 border transition-colors space-y-2.5 ${
-                          isActive
-                            ? 'bg-[#1A202E] border-amber-500/50'
-                            : 'bg-[#0B0E14] border-white/[0.07]'
+                          isMuted
+                            ? isActive
+                              ? 'bg-[#1D212B] border-amber-500/45'
+                              : 'bg-[#151820] border-slate-600/45'
+                            : isActive
+                              ? 'bg-[#1A202E] border-amber-500/50'
+                              : 'bg-[#0B0E14] border-white/[0.07]'
                         } ${isLocked ? 'border-amber-500/30' : ''}`}
                       >
                         {/* Top Row: Active Selector + Name + Mute / Hide / Lock */}
@@ -508,7 +519,9 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                             value={layer.name}
                             onChange={(e) => onUpdateLayer(layer.id, { name: e.target.value })}
                             aria-label="Layer name"
-                            className="flex-1 min-w-0 h-8 px-2 rounded-md bg-[#131722] border border-white/[0.07] text-xs font-medium text-slate-100 focus:outline-none focus:border-amber-500 disabled:opacity-60"
+                            className={`flex-1 min-w-0 h-8 px-2 rounded-md bg-[#131722] border border-white/[0.07] text-xs font-medium focus:outline-none focus:border-amber-500 disabled:opacity-60 ${
+                              isMuted ? 'text-slate-400' : 'text-slate-100'
+                            }`}
                           />
 
                           <button
@@ -561,8 +574,14 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
 
                         {/* Layer Color Swatches & Custom Color Picker */}
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] text-slate-400 shrink-0">Color</span>
-                          <div className="flex items-center gap-1 flex-wrap justify-end">
+                          <span className="text-[11px] text-slate-400 shrink-0">
+                            Color{isMuted ? ' (Muted)' : ''}
+                          </span>
+                          <div
+                            className={`flex items-center gap-1 flex-wrap justify-end transition-opacity ${
+                              isMuted ? 'opacity-45' : ''
+                            }`}
+                          >
                             {LAYER_COLORS.map((hex) => {
                               const activeHex = normalizedHex.toLowerCase() === hex.toLowerCase();
                               return (
