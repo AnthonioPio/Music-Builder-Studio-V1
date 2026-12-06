@@ -9,6 +9,7 @@ import {
   isBeatInDisabledSection,
   isBlackKey,
   midiToNoteName,
+  normalizeHexColor,
   playableOffsetToSongBeat,
   songBeatToPlayableOffset,
 } from '../constants/audioCatalog';
@@ -115,6 +116,7 @@ export const PianoView: React.FC<PianoViewProps> = ({
   const [rangePreset, setRangePreset] = useState<RangePreset>('auto');
   const [layerFilterId, setLayerFilterId] = useState<string>('all');
   const [showNoteLabels, setShowNoteLabels] = useState<boolean>(true);
+  const [showSections, setShowSections] = useState<boolean>(true);
   const [manualPressedMidis, setManualPressedMidis] = useState<Set<number>>(() => new Set());
 
   const activeLayerFilterValid =
@@ -197,6 +199,44 @@ export const PianoView: React.FC<PianoViewProps> = ({
     segments,
   ]);
 
+  const playableSections = useMemo(() => {
+    const out: Array<{
+      id: string;
+      sectionId: string;
+      name: string;
+      color: string;
+      enabled: boolean;
+      barFrom: number;
+      barTo: number;
+      playableStart: number;
+      playableEnd: number;
+    }> = [];
+
+    for (const sec of project.sections) {
+      if (sec.skip) continue;
+      const secStart = (sec.barFrom - 1) * project.beatsPerBar;
+      const secEnd = sec.barTo * project.beatsPerBar;
+      for (const seg of segments) {
+        const ovStart = Math.max(seg.startBeat, secStart);
+        const ovEnd = Math.min(seg.endBeat, secEnd);
+        if (ovEnd <= ovStart + 0.0001) continue;
+        out.push({
+          id: `${sec.id}_${seg.playableStart}`,
+          sectionId: sec.id,
+          name: sec.name,
+          color: normalizeHexColor(sec.color, '#38BDF8'),
+          enabled: sec.enabled !== false,
+          barFrom: sec.barFrom,
+          barTo: sec.barTo,
+          playableStart: seg.playableStart + (ovStart - seg.startBeat),
+          playableEnd: seg.playableStart + (ovEnd - seg.startBeat),
+        });
+      }
+    }
+
+    return out;
+  }, [project.sections, project.beatsPerBar, segments]);
+
   // Compute keyboard MIDI bounds
   const [minMidi, maxMidi] = useMemo<[number, number]>(() => {
     if (rangePreset === '3oct') return [48, 83]; // C3 - B5
@@ -270,6 +310,51 @@ export const PianoView: React.FC<PianoViewProps> = ({
     [activeSongBeat, segments],
   );
 
+  const visibleFallingSections = useMemo(() => {
+    const secPerBeat = 60 / project.bpm;
+    const windowBeats = fallWindowSec / secPerBeat;
+    const seen = new Map<
+      string,
+      {
+        sectionId: string;
+        name: string;
+        color: string;
+        enabled: boolean;
+        barFrom: number;
+        barTo: number;
+        isActive: boolean;
+      }
+    >();
+
+    for (const psec of playableSections) {
+      if (
+        psec.playableEnd < currentPlayableOffset - 0.0001 ||
+        psec.playableStart > currentPlayableOffset + windowBeats + 0.0001
+      ) {
+        continue;
+      }
+      const isNow =
+        currentPlayableOffset >= psec.playableStart - 0.0001 &&
+        currentPlayableOffset < psec.playableEnd - 0.0001;
+      const existing = seen.get(psec.sectionId);
+      if (!existing) {
+        seen.set(psec.sectionId, {
+          sectionId: psec.sectionId,
+          name: psec.name,
+          color: psec.color,
+          enabled: psec.enabled,
+          barFrom: psec.barFrom,
+          barTo: psec.barTo,
+          isActive: isNow,
+        });
+      } else if (isNow) {
+        existing.isActive = true;
+      }
+    }
+
+    return Array.from(seen.values());
+  }, [currentPlayableOffset, fallWindowSec, playableSections, project.bpm]);
+
   // Active notes hitting the keyboard right now (plus their layer color)
   const hittingKeysMap = useMemo(() => {
     const active = new Map<number, string>();
@@ -304,6 +389,38 @@ export const PianoView: React.FC<PianoViewProps> = ({
     ctx.fillStyle = '#090C12';
     ctx.fillRect(0, 0, width, height);
 
+    const secPerBeat = 60 / project.bpm;
+    const pxPerSec = height / fallWindowSec;
+    const visibleWindowBeats = fallWindowSec / secPerBeat;
+
+    const visibleSectionRects: Array<{
+      sec: (typeof playableSections)[number];
+      yTop: number;
+      yBottom: number;
+      visTop: number;
+      visBottom: number;
+    }> = [];
+
+    if (showSections) {
+      for (const sec of playableSections) {
+        const deltaStartSec = (sec.playableStart - currentPlayableOffset) * secPerBeat;
+        const deltaEndSec = (sec.playableEnd - currentPlayableOffset) * secPerBeat;
+        if (deltaEndSec < 0 || deltaStartSec > fallWindowSec) continue;
+        const yBottom = height - deltaStartSec * pxPerSec;
+        const yTop = height - deltaEndSec * pxPerSec;
+        const visTop = Math.max(0, yTop);
+        const visBottom = Math.min(height, yBottom);
+        if (visBottom <= visTop) continue;
+        visibleSectionRects.push({ sec, yTop, yBottom, visTop, visBottom });
+
+        // Tinted section band + left accent bar
+        ctx.fillStyle = sec.enabled ? `${sec.color}16` : `${sec.color}09`;
+        ctx.fillRect(0, visTop, width, visBottom - visTop);
+        ctx.fillStyle = sec.enabled ? `${sec.color}CC` : `${sec.color}4D`;
+        ctx.fillRect(0, visTop, 4, visBottom - visTop);
+      }
+    }
+
     // Subtle vertical lane shading for black keys and octave markers on C
     for (const key of keyGeometry.whiteKeys) {
       const isC = key.midi % 12 === 0;
@@ -319,10 +436,6 @@ export const PianoView: React.FC<PianoViewProps> = ({
       ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
       ctx.fillRect(key.x, 0, key.width, height);
     }
-
-    const secPerBeat = 60 / project.bpm;
-    const pxPerSec = height / fallWindowSec;
-    const visibleWindowBeats = fallWindowSec / secPerBeat;
 
     // Falling beat & bar grid lines synced to playable timeline
     const firstBeatTick = Math.max(0, Math.floor(currentPlayableOffset));
@@ -342,6 +455,28 @@ export const PianoView: React.FC<PianoViewProps> = ({
       ctx.moveTo(0, y);
       ctx.lineTo(width, y);
       ctx.stroke();
+    }
+
+    // Section horizontal entry/exit dividers falling with the grid
+    if (showSections) {
+      for (const { sec, yTop, yBottom } of visibleSectionRects) {
+        if (yBottom >= 0 && yBottom <= height) {
+          ctx.strokeStyle = sec.enabled ? `${sec.color}AA` : `${sec.color}55`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(0, yBottom);
+          ctx.lineTo(width, yBottom);
+          ctx.stroke();
+        }
+        if (yTop >= 0 && yTop <= height) {
+          ctx.strokeStyle = sec.enabled ? `${sec.color}44` : `${sec.color}25`;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(0, yTop);
+          ctx.lineTo(width, yTop);
+          ctx.stroke();
+        }
+      }
     }
 
     // Draw falling note bars (white-key lane notes first, then black-key lane notes cleanly on top)
@@ -427,10 +562,12 @@ export const PianoView: React.FC<PianoViewProps> = ({
     isPlaying,
     keyGeometry,
     playableNotes,
+    playableSections,
     project.beatsPerBar,
     project.bpm,
     segments,
     showNoteLabels,
+    showSections,
     stageSize.width,
     totalPlayableBeats,
     waterfallHeight,
@@ -726,6 +863,47 @@ export const PianoView: React.FC<PianoViewProps> = ({
           >
             Labels
           </button>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setShowSections((v) => !v)}
+              aria-pressed={showSections}
+              className={`h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                showSections
+                  ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
+                  : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
+              }`}
+            >
+              Sections
+            </button>
+
+            {showSections &&
+              visibleFallingSections.map((sec) => (
+                <button
+                  key={sec.sectionId}
+                  type="button"
+                  onClick={() =>
+                    onSetRulerBeat(Math.max(0, (sec.barFrom - 1) * project.beatsPerBar))
+                  }
+                  title={`Jump to ${sec.name} (Bar ${sec.barFrom}–${sec.barTo})`}
+                  className={`h-8 px-2.5 rounded-lg border text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    sec.isActive
+                      ? 'bg-[#1A202E] border-white/25 text-slate-100 font-semibold'
+                      : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
+                  } ${!sec.enabled ? 'opacity-65' : ''}`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-sm shrink-0"
+                    style={{ backgroundColor: sec.color }}
+                  />
+                  <span className="max-w-[110px] truncate">{sec.name}</span>
+                  <span className="text-[10px] font-mono-tabular text-slate-400">
+                    B{sec.barFrom}–{sec.barTo}
+                  </span>
+                </button>
+              ))}
+          </div>
 
           {skippedSectionCount > 0 && (
             <span className="text-[11px] font-medium text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-md px-2 py-1">
