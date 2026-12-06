@@ -8,13 +8,16 @@ import {
   songBeatToPlayableOffset,
 } from '../constants/audioCatalog';
 import type {
-  BarFade,
   CustomToneEffect,
   InstrumentId,
   Layer,
   ProjectData,
 } from '../types/music';
 import { wouldCreateCycle } from '../utils/toneGraph';
+import {
+  computeCombinedVolumeCheckpoints,
+  evaluateSectionEnvelopeAtBeat,
+} from '../utils/volumeAutomation';
 import { buildEffectChain } from './effects';
 import type { EffectChainResult } from './effects/types';
 import { scheduleInstrumentNote } from './instruments';
@@ -161,60 +164,6 @@ export function buildCustomEffectChain(
       }
     },
   };
-}
-
-
-
-function scheduleBarFadeAutomation(
-  gainParam: AudioParam,
-  barFades: BarFade[],
-  beatsPerBar: number,
-  bpm: number,
-  segments: BeatSegment[],
-  baseStartTime: number,
-  baseMasterVolume: number,
-): void {
-  const secPerBeat = 60 / bpm;
-  gainParam.setValueAtTime(baseMasterVolume, baseStartTime);
-
-  for (const seg of segments) {
-    for (const bf of barFades) {
-      const barStartBeat = (bf.bar - 1) * beatsPerBar;
-      const barEndBeat = barStartBeat + beatsPerBar;
-      if (barEndBeat <= seg.startBeat || barStartBeat >= seg.endBeat) continue;
-
-      if (bf.fadeIn && bf.fadeInBeats > 0) {
-        const fadeEndBeat = Math.min(barEndBeat, barStartBeat + bf.fadeInBeats);
-        const clampedStart = Math.max(seg.startBeat, barStartBeat);
-        const clampedEnd = Math.min(seg.endBeat, fadeEndBeat);
-        if (clampedEnd > clampedStart) {
-          const t0 = baseStartTime + (seg.playableStart + (clampedStart - seg.startBeat)) * secPerBeat;
-          const t1 = baseStartTime + (seg.playableStart + (clampedEnd - seg.startBeat)) * secPerBeat;
-          if (t1 > baseStartTime && t0 >= baseStartTime - 0.001) {
-            const safeT0 = Math.max(baseStartTime, t0);
-            gainParam.setValueAtTime(0.001, safeT0);
-            gainParam.linearRampToValueAtTime(baseMasterVolume, Math.max(safeT0 + 0.01, t1));
-          }
-        }
-      }
-
-      if (bf.fadeOut && bf.fadeOutBeats > 0) {
-        const fadeStartBeat = Math.max(barStartBeat, barEndBeat - bf.fadeOutBeats);
-        const clampedStart = Math.max(seg.startBeat, fadeStartBeat);
-        const clampedEnd = Math.min(seg.endBeat, barEndBeat);
-        if (clampedEnd > clampedStart) {
-          const t0 = baseStartTime + (seg.playableStart + (clampedStart - seg.startBeat)) * secPerBeat;
-          const t1 = baseStartTime + (seg.playableStart + (clampedEnd - seg.startBeat)) * secPerBeat;
-          if (t1 > baseStartTime) {
-            const safeT0 = Math.max(baseStartTime, t0);
-            gainParam.setValueAtTime(baseMasterVolume, safeT0);
-            gainParam.linearRampToValueAtTime(0.001, Math.max(safeT0 + 0.01, t1));
-            gainParam.setValueAtTime(baseMasterVolume, Math.max(safeT0 + 0.02, t1 + 0.005));
-          }
-        }
-      }
-    }
-  }
 }
 
 export class StudioAudioEngine {
@@ -895,23 +844,6 @@ export class StudioAudioEngine {
     }
   }
 
-  private getFadeMultiplierAtBeat(beat: number, proj: ProjectData): number {
-    if (!proj.barFades.length) return 1;
-    const barIdx = Math.floor(beat / proj.beatsPerBar) + 1;
-    const bf = proj.barFades.find((b) => b.bar === barIdx);
-    if (!bf) return 1;
-    const beatInBar = beat - (barIdx - 1) * proj.beatsPerBar;
-    let mult = 1;
-    if (bf.fadeIn && bf.fadeInBeats > 0 && beatInBar < bf.fadeInBeats) {
-      mult *= Math.max(0.02, beatInBar / bf.fadeInBeats);
-    }
-    if (bf.fadeOut && bf.fadeOutBeats > 0 && beatInBar > proj.beatsPerBar - bf.fadeOutBeats) {
-      const rem = proj.beatsPerBar - beatInBar;
-      mult *= Math.max(0.02, rem / bf.fadeOutBeats);
-    }
-    return mult;
-  }
-
   private getSectionStateAtBeat(
     beat: number,
     proj: ProjectData,
@@ -934,7 +866,8 @@ export class StudioAudioEngine {
           break;
         }
         const secVol = typeof sec.volume === 'number' ? Math.max(0, sec.volume) : 1;
-        volume *= secVol;
+        const secEnv = evaluateSectionEnvelopeAtBeat(sec, beat, proj.beatsPerBar);
+        volume *= secVol * secEnv;
       }
     }
 
@@ -942,6 +875,43 @@ export class StudioAudioEngine {
       return { enabled: true, volume: 1 };
     }
     return { enabled, volume };
+  }
+
+  private createNoteEnvelopeGain(
+    ctx: BaseAudioContext,
+    targetInput: AudioNode,
+    layer: Layer,
+    proj: ProjectData,
+    startBeat: number,
+    endBeat: number,
+    startTimeSec: number,
+    secPerBeat: number,
+  ): AudioNode {
+    const checkpoints = computeCombinedVolumeCheckpoints(
+      layer,
+      proj.sections,
+      proj.beatsPerBar,
+      startBeat,
+      endBeat,
+    );
+    const isFlatOne =
+      checkpoints.length <= 2 &&
+      checkpoints.every((cp) => Math.abs(cp.gain - 1) <= 0.001);
+    if (isFlatOne) {
+      return targetInput;
+    }
+
+    const envGain = ctx.createGain();
+    const t0 = Math.max(ctx.currentTime, startTimeSec);
+    const first = checkpoints[0]?.gain ?? 1;
+    envGain.gain.setValueAtTime(Math.max(0, first), t0);
+    for (let i = 1; i < checkpoints.length; i++) {
+      const cp = checkpoints[i];
+      const t = t0 + Math.max(0.005, (cp.beat - startBeat) * secPerBeat);
+      envGain.gain.linearRampToValueAtTime(Math.max(0, cp.gain), t);
+    }
+    envGain.connect(targetInput);
+    return envGain;
   }
 
   private scheduleWindow(): void {
@@ -971,7 +941,7 @@ export class StudioAudioEngine {
         if (!layer || layer.muted) continue;
 
         const secState = this.getSectionStateAtBeat(note.startBeat, proj);
-        if (!secState.enabled || secState.volume <= 0.001) {
+        if (!secState.enabled) {
           this.scheduledNoteIds.add(note.id);
           continue;
         }
@@ -989,24 +959,27 @@ export class StudioAudioEngine {
 
         const maxNoteEndBeat = Math.min(note.startBeat + note.duration, seg.endBeat);
         const durSec = Math.max(0.04, (maxNoteEndBeat - note.startBeat) * secPerBeat);
-        const fadeMult = this.getFadeMultiplierAtBeat(note.startBeat, proj);
+        const clampedStartSec = Math.max(this.ctx.currentTime, noteStartTime);
 
-        let noteDest: AudioNode = targetInput;
-        if (Math.abs(secState.volume - 1) > 0.001) {
-          const secGain = this.ctx.createGain();
-          secGain.gain.value = secState.volume;
-          secGain.connect(targetInput);
-          noteDest = secGain;
-        }
+        const noteDest = this.createNoteEnvelopeGain(
+          this.ctx,
+          targetInput,
+          layer,
+          proj,
+          note.startBeat,
+          maxNoteEndBeat,
+          clampedStartSec,
+          secPerBeat,
+        );
 
         scheduleInstrumentNote(
           this.ctx,
           noteDest,
           layer.instrumentId,
           note.midi,
-          Math.max(this.ctx.currentTime, noteStartTime),
+          clampedStartSec,
           durSec,
-          note.velocity * fadeMult,
+          note.velocity,
         );
         this.scheduledNoteIds.add(note.id);
       }
@@ -1035,17 +1008,8 @@ export class StudioAudioEngine {
 
       const offlineCtx = new OfflineAudioContext(2, totalSamples, sampleRate);
       const masterGain = offlineCtx.createGain();
+      masterGain.gain.value = project.masterVolume;
       masterGain.connect(offlineCtx.destination);
-
-      scheduleBarFadeAutomation(
-        masterGain.gain,
-        project.barFades,
-        project.beatsPerBar,
-        project.bpm,
-        segments,
-        0,
-        project.masterVolume,
-      );
 
       onProgress(30);
 
@@ -1107,7 +1071,7 @@ export class StudioAudioEngine {
         if (!layer || !activeLayerIds.has(layer.id)) continue;
 
         const secState = this.getSectionStateAtBeat(note.startBeat, project);
-        if (!secState.enabled || secState.volume <= 0.001) continue;
+        if (!secState.enabled) continue;
 
         const targetInput = offlineLayerInputs.get(layer.id);
         if (!targetInput) continue;
@@ -1116,13 +1080,16 @@ export class StudioAudioEngine {
         const clampedEndBeat = Math.min(note.startBeat + note.duration, seg.endBeat);
         const durSec = Math.max(0.04, (clampedEndBeat - note.startBeat) * secPerBeat);
 
-        let noteDest: AudioNode = targetInput;
-        if (Math.abs(secState.volume - 1) > 0.001) {
-          const secGain = offlineCtx.createGain();
-          secGain.gain.value = secState.volume;
-          secGain.connect(targetInput);
-          noteDest = secGain;
-        }
+        const noteDest = this.createNoteEnvelopeGain(
+          offlineCtx,
+          targetInput,
+          layer,
+          project,
+          note.startBeat,
+          clampedEndBeat,
+          startSec,
+          secPerBeat,
+        );
 
         scheduleInstrumentNote(
           offlineCtx,

@@ -48,7 +48,6 @@ interface ToneMixerViewProps {
   canUndo: boolean;
   canRedo: boolean;
   onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
-  onChangeMasterVolume: (vol: number) => void;
   onAuditionLayer: (layerId: string) => void;
   onDeleteCustomEffect: (id: string) => void;
   onApplyCustomEffectToLayer: (customEffectId: string, layerId: string) => void;
@@ -101,7 +100,6 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
   canUndo,
   canRedo,
   onUpdateLayer,
-  onChangeMasterVolume,
   onAuditionLayer,
   onDeleteCustomEffect,
   onApplyCustomEffectToLayer,
@@ -1409,13 +1407,11 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
         edges={graph.edges}
         layers={project.layers}
         customEffects={customEffects}
-        masterVolume={project.masterVolume}
         selectedNodeIds={selectedNodeIds}
         selectedEdgeId={selectedEdgeId}
         onUpdateNode={handleUpdateNode}
         onDeleteNode={handleDeleteNode}
         onUpdateLayer={onUpdateLayer}
-        onChangeMasterVolume={onChangeMasterVolume}
         onAddEdge={handleAddEdge}
         onDeleteEdge={handleDeleteEdge}
         onAuditionLayer={onAuditionLayer}

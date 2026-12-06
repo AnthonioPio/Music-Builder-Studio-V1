@@ -7,6 +7,7 @@ import {
   getPlayableBeatSegments,
   getTotalPlayableBeats,
   isBeatInDisabledSection,
+  isBeatInHiddenSection,
   isBlackKey,
   midiToNoteName,
   normalizeHexColor,
@@ -190,7 +191,10 @@ export const PianoView: React.FC<PianoViewProps> = ({
       const layer = layerMap.get(note.layerId);
       if (!layer || layer.hidden || layer.muted) continue;
       if (effectiveLayerFilter !== 'all' && layer.id !== effectiveLayerFilter) continue;
-      if (isBeatInDisabledSection(note.startBeat, project.sections, project.beatsPerBar)) {
+      if (
+        isBeatInHiddenSection(note.startBeat, project.sections, project.beatsPerBar) ||
+        isBeatInDisabledSection(note.startBeat, project.sections, project.beatsPerBar)
+      ) {
         continue;
       }
 
@@ -236,7 +240,7 @@ export const PianoView: React.FC<PianoViewProps> = ({
     }> = [];
 
     for (const sec of project.sections) {
-      if (sec.skip) continue;
+      if (sec.skip || sec.hidden) continue;
       const secStart = (sec.barFrom - 1) * project.beatsPerBar;
       const secEnd = sec.barTo * project.beatsPerBar;
       for (const seg of segments) {

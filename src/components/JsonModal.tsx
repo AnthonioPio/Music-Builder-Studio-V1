@@ -117,7 +117,7 @@ export const JsonModal: React.FC<JsonModalProps> = ({
                 onChange={(e) => setIncludeStudioMeta(e.target.checked)}
                 className="w-4 h-4 accent-amber-500 cursor-pointer"
               />
-              <span>Include studio layers, sections &amp; fades</span>
+              <span>Include studio layers, sections &amp; volume graphs</span>
             </label>
 
             <div className="flex flex-wrap items-center gap-2">

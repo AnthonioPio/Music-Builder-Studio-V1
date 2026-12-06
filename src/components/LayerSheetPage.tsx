@@ -268,6 +268,13 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
   const barSegmentsByBar = useMemo(() => {
     const byBar = new Map<number, BarNoteSegment[]>();
     for (const n of layerNotes) {
+      const inHiddenSec = project.sections.some(
+        (sec) =>
+          sec.hidden &&
+          n.startBeat >= (sec.barFrom - 1) * beatsPerBar - 0.0001 &&
+          n.startBeat < sec.barTo * beatsPerBar - 0.0001,
+      );
+      if (inHiddenSec) continue;
       const noteStart = Math.max(0, n.startBeat);
       const noteEnd = Math.min(totalBeats, n.startBeat + n.duration);
       if (noteEnd - noteStart <= 0.02) continue;
@@ -296,7 +303,7 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
       }
     }
     return byBar;
-  }, [layerNotes, beatsPerBar, totalBars, totalBeats]);
+  }, [layerNotes, project.sections, beatsPerBar, totalBars, totalBeats]);
 
   const numSystems = Math.ceil(totalBars / barsPerRow);
   const pagePadX = svgWidth < 520 ? 18 : 36;
@@ -542,8 +549,7 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
               const barStartBeat = barIdx * beatsPerBar;
               const barEndBeat = Math.min(totalBeats, barStartBeat + beatsPerBar);
 
-              const sectionHere = project.sections.find((s) => s.barFrom === barNum);
-              const barFade = project.barFades.find((f) => f.bar === barNum);
+              const sectionHere = project.sections.find((s) => s.barFrom === barNum && !s.hidden);
 
               const barSegments = [...(barSegmentsByBar.get(barIdx) ?? [])].sort(
                 (a, b) => a.startBeat - b.startBeat || a.note.midi - b.note.midi,
@@ -790,7 +796,6 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
                 barStartBeat,
                 barEndBeat,
                 sectionHere,
-                barFade,
                 barSegments,
                 clefEngravings,
               };
@@ -842,7 +847,12 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
             }
 
             return (
-              <g key={sysIdx}>
+              <g
+                key={sysIdx}
+                data-sheet-system="true"
+                data-system-top={Math.max(0, geo.sysTopY - 8)}
+                data-system-bottom={Math.min(svgHeight, geo.sysTopY + systemHeight + 6)}
+              >
                 {clefMode === 'grand' ? (
                   <>
                     <line
@@ -958,7 +968,6 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
                     barStartBeat,
                     barEndBeat,
                     sectionHere,
-                    barFade,
                     barSegments,
                     clefEngravings,
                   } = barData;
@@ -1039,32 +1048,6 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
                       >
                         {barNum}
                       </text>
-
-                      {barFade?.fadeIn && (
-                        <text
-                          x={barX + 18}
-                          y={trebleTopY - 12}
-                          fill={palette.playhead}
-                          fontSize="9"
-                          fontWeight="700"
-                          fontFamily="JetBrains Mono, monospace"
-                        >
-                          &lt; In
-                        </text>
-                      )}
-                      {barFade?.fadeOut && (
-                        <text
-                          x={barX + barWidth - 6}
-                          y={trebleTopY - 12}
-                          textAnchor="end"
-                          fill={palette.playhead}
-                          fontSize="9"
-                          fontWeight="700"
-                          fontFamily="JetBrains Mono, monospace"
-                        >
-                          Out &gt;
-                        </text>
-                      )}
 
                       <line
                         x1={barX + barWidth}

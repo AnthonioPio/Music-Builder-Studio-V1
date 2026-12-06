@@ -113,6 +113,33 @@ export function isBeatInSkippedSection(
   return false;
 }
 
+export function isBeatInHiddenSection(
+  beat: number,
+  sections: Section[],
+  beatsPerBar: number,
+): boolean {
+  for (const sec of sections) {
+    if (!sec.hidden) continue;
+    const startBeat = (sec.barFrom - 1) * beatsPerBar;
+    const endBeat = sec.barTo * beatsPerBar;
+    if (beat >= startBeat - 0.0001 && beat < endBeat - 0.0001) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isNoteHidden(
+  note: NoteItem,
+  layerMap: Map<string, Layer>,
+  sections: Section[],
+  beatsPerBar: number,
+): boolean {
+  const layer = layerMap.get(note.layerId);
+  if (!layer || layer.hidden) return true;
+  return isBeatInHiddenSection(note.startBeat, sections, beatsPerBar);
+}
+
 export interface BeatSegment {
   startBeat: number;
   endBeat: number;
@@ -232,6 +259,7 @@ export function isNoteSelectable(
 ): boolean {
   const layer = layerMap.get(note.layerId);
   if (!layer || layer.hidden || layer.muted) return false;
+  if (isBeatInHiddenSection(note.startBeat, sections, beatsPerBar)) return false;
   if (isBeatInDisabledSection(note.startBeat, sections, beatsPerBar)) return false;
   return true;
 }
@@ -314,11 +342,11 @@ export function createInitialProject(): ProjectData {
         color: SECTION_COLORS[0],
         enabled: true,
         skip: false,
+        hidden: false,
         volume: 1,
         locked: false,
       },
     ],
-    barFades: [],
     isolation: {
       enabled: false,
       pointABeat: 0,

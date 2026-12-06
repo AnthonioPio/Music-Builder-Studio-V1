@@ -23,7 +23,6 @@ interface ToneMixerInspectorProps {
   edges: ToneGraphEdge[];
   layers: Layer[];
   customEffects: CustomToneEffect[];
-  masterVolume: number;
   selectedNodeIds: Set<string>;
   selectedEdgeId: string | null;
   onUpdateNode: (
@@ -33,7 +32,6 @@ interface ToneMixerInspectorProps {
   ) => void;
   onDeleteNode: (id: string) => void;
   onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
-  onChangeMasterVolume: (vol: number) => void;
   onAddEdge: (fromNodeId: string, toNodeId: string) => void;
   onDeleteEdge: (edgeId: string) => void;
   onAuditionLayer: (layerId: string) => void;
@@ -52,13 +50,11 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
   edges,
   layers,
   customEffects,
-  masterVolume,
   selectedNodeIds,
   selectedEdgeId,
   onUpdateNode,
   onDeleteNode,
   onUpdateLayer,
-  onChangeMasterVolume,
   onAddEdge,
   onDeleteEdge,
   onAuditionLayer,
@@ -297,24 +293,6 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
                 </section>
               )}
 
-              <div className="bg-[#0B0E14] rounded-xl p-3.5 border border-white/[0.07] space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-200">Master Volume</span>
-                  <span className="font-mono-tabular text-amber-300">
-                    {Math.round(masterVolume * 100)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1.2}
-                  step={0.01}
-                  value={masterVolume}
-                  onChange={(e) => onChangeMasterVolume(parseFloat(e.target.value))}
-                  className="studio-slider w-full"
-                />
-              </div>
-
               <div className="space-y-2">
                 <button
                   type="button"
@@ -434,26 +412,6 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
                               ))}
                             </select>
                           </label>
-
-                          <div className="space-y-1">
-                            <div className="flex justify-between text-[11px]">
-                              <span className="text-slate-400">Layer Volume</span>
-                              <span className="font-mono-tabular text-amber-300">
-                                {Math.round(layer.volume * 100)}%
-                              </span>
-                            </div>
-                            <input
-                              type="range"
-                              min={0}
-                              max={1.2}
-                              step={0.01}
-                              value={layer.volume}
-                              onChange={(e) =>
-                                onUpdateLayer(layer.id, { volume: parseFloat(e.target.value) })
-                              }
-                              className="studio-slider w-full"
-                            />
-                          </div>
 
                           <div className="flex items-center gap-2">
                             <button
@@ -750,24 +708,10 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
                   </div>
                 )}
 
-                {/* Master Output Controls */}
+                {/* Master Output Info */}
                 {primaryNode.type === 'master' && (
-                  <div className="space-y-2 pt-2 border-t border-white/[0.06]">
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-400">Master Volume</span>
-                      <span className="font-mono-tabular text-amber-300">
-                        {Math.round(masterVolume * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1.2}
-                      step={0.01}
-                      value={masterVolume}
-                      onChange={(e) => onChangeMasterVolume(parseFloat(e.target.value))}
-                      className="studio-slider w-full"
-                    />
+                  <div className="pt-2 border-t border-white/[0.06] text-[11px] text-slate-400 leading-relaxed">
+                    Final summed stereo bus. Adjust Master, Layer, and Section volumes in the Volume Mixer view.
                   </div>
                 )}
               </section>

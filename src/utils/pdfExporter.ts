@@ -1,10 +1,16 @@
 import { jsPDF } from 'jspdf';
 
+interface SystemBand {
+  topPx: number;
+  bottomPx: number;
+}
+
 function cloneCleanSvg(svgEl: SVGSVGElement): {
   serialized: string;
   width: number;
   height: number;
   bgColor: string;
+  systems: Array<{ top: number; bottom: number }>;
 } {
   const clone = svgEl.cloneNode(true) as SVGSVGElement;
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
@@ -17,12 +23,21 @@ function cloneCleanSvg(svgEl: SVGSVGElement): {
   const height = Number(svgEl.getAttribute('height')) || svgEl.viewBox.baseVal.height || 600;
   const bgColor = svgEl.style.backgroundColor || '#FAF8F4';
 
+  const systems = Array.from(svgEl.querySelectorAll<SVGGElement>('[data-sheet-system="true"]'))
+    .map((el) => ({
+      top: Number(el.dataset.systemTop ?? 0),
+      bottom: Number(el.dataset.systemBottom ?? height),
+    }))
+    .filter((s) => Number.isFinite(s.top) && Number.isFinite(s.bottom) && s.bottom > s.top)
+    .sort((a, b) => a.top - b.top);
+
   const serializer = new XMLSerializer();
   return {
     serialized: serializer.serializeToString(clone),
     width,
     height,
     bgColor,
+    systems,
   };
 }
 
@@ -69,6 +84,68 @@ function renderSvgToCanvas(
   });
 }
 
+function computePageSlices(
+  totalHeightPx: number,
+  maxSlicePx: number,
+  systemBands: SystemBand[],
+): Array<{ startPx: number; endPx: number }> {
+  if (systemBands.length === 0) {
+    const fallbackSlices: Array<{ startPx: number; endPx: number }> = [];
+    let offset = 0;
+    while (offset < totalHeightPx) {
+      const end = Math.min(totalHeightPx, offset + maxSlicePx);
+      fallbackSlices.push({ startPx: offset, endPx: end });
+      offset = end;
+    }
+    return fallbackSlices;
+  }
+
+  const slices: Array<{ startPx: number; endPx: number }> = [];
+  let sliceStartPx = 0;
+  let sysIdx = 0;
+
+  while (sysIdx < systemBands.length) {
+    let lastFitIdx = sysIdx - 1;
+    for (let i = sysIdx; i < systemBands.length; i++) {
+      if (systemBands[i].bottomPx - sliceStartPx <= maxSlicePx) {
+        lastFitIdx = i;
+      } else {
+        break;
+      }
+    }
+
+    if (lastFitIdx < sysIdx) {
+      // If a single row + top header exceeds one A4 page height, move that row onto its own page cleanly
+      if (sliceStartPx < systemBands[sysIdx].topPx - 4 && sysIdx === 0) {
+        const headerSliceEnd = Math.max(1, Math.min(totalHeightPx, systemBands[0].topPx));
+        slices.push({ startPx: sliceStartPx, endPx: headerSliceEnd });
+        sliceStartPx = headerSliceEnd;
+        continue;
+      }
+
+      const singleEnd = Math.min(totalHeightPx, sliceStartPx + maxSlicePx);
+      slices.push({ startPx: sliceStartPx, endPx: singleEnd });
+      sliceStartPx = singleEnd;
+      sysIdx += 1;
+      continue;
+    }
+
+    const hasMore = lastFitIdx + 1 < systemBands.length;
+    const sliceEndPx = hasMore
+      ? Math.max(
+          systemBands[lastFitIdx].bottomPx,
+          Math.floor((systemBands[lastFitIdx].bottomPx + systemBands[lastFitIdx + 1].topPx) / 2),
+        )
+      : totalHeightPx;
+
+    slices.push({ startPx: sliceStartPx, endPx: Math.min(totalHeightPx, sliceEndPx) });
+    sliceStartPx = sliceEndPx;
+    sysIdx = lastFitIdx + 1;
+  }
+
+  return slices;
+}
+
 export async function exportSvgSheetsToPdf(
   svgElements: SVGSVGElement[],
   fileName: string,
@@ -82,8 +159,8 @@ export async function exportSvgSheetsToPdf(
     compress: true,
   });
 
-  const pageWidth = pdf.internal.pageSize.getWidth(); // 595.28pt
-  const pageHeight = pdf.internal.pageSize.getHeight(); // 841.89pt
+  const pageWidth = pdf.internal.pageSize.getWidth(); // 595.28pt (A4 width)
+  const pageHeight = pdf.internal.pageSize.getHeight(); // 841.89pt (A4 height)
   const margin = 20;
   const printableW = pageWidth - margin * 2;
   const printableH = pageHeight - margin * 2;
@@ -91,17 +168,22 @@ export async function exportSvgSheetsToPdf(
   let isFirstPage = true;
 
   for (const svgEl of svgElements) {
-    const { serialized, width, height, bgColor } = cloneCleanSvg(svgEl);
-    const scale = 2.5;
+    const { serialized, width, height, bgColor, systems } = cloneCleanSvg(svgEl);
+    const scale = Math.min(2.5, 12000 / Math.max(1, height));
     const fullCanvas = await renderSvgToCanvas(serialized, width, height, bgColor, scale);
 
-    // Compute how tall the sheet is when scaled to fit printableW
     const ptPerCanvasPx = printableW / fullCanvas.width;
-    const maxSliceCanvasPx = Math.floor(printableH / ptPerCanvasPx);
+    const maxSliceCanvasPx = Math.max(64, Math.floor(printableH / ptPerCanvasPx));
 
-    let offsetY = 0;
-    while (offsetY < fullCanvas.height) {
-      const sliceH = Math.min(maxSliceCanvasPx, fullCanvas.height - offsetY);
+    const systemBands: SystemBand[] = systems.map((s) => ({
+      topPx: Math.max(0, Math.floor(s.top * scale)),
+      bottomPx: Math.min(fullCanvas.height, Math.ceil(s.bottom * scale)),
+    }));
+
+    const slices = computePageSlices(fullCanvas.height, maxSliceCanvasPx, systemBands);
+
+    for (const slice of slices) {
+      const sliceH = Math.max(1, slice.endPx - slice.startPx);
 
       if (!isFirstPage) {
         pdf.addPage('a4', 'portrait');
@@ -122,7 +204,7 @@ export async function exportSvgSheetsToPdf(
         sliceCtx.drawImage(
           fullCanvas,
           0,
-          offsetY,
+          slice.startPx,
           fullCanvas.width,
           sliceH,
           0,
@@ -134,8 +216,6 @@ export async function exportSvgSheetsToPdf(
         const drawH = sliceH * ptPerCanvasPx;
         pdf.addImage(imgData, 'PNG', margin, margin, printableW, drawH, undefined, 'FAST');
       }
-
-      offsetY += sliceH;
     }
   }
 

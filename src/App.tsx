@@ -4,12 +4,14 @@ import { ClearConfirmModal } from './components/ClearConfirmModal';
 import { EffectsModal } from './components/EffectsModal';
 import { InstrumentsModal } from './components/InstrumentsModal';
 import { JsonModal } from './components/JsonModal';
+import { LayersSectionsView } from './components/LayersSectionsView';
 import { MusicSheetView } from './components/MusicSheetView';
 import { PianoView } from './components/PianoView';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { TimelineView } from './components/TimelineView';
 import { ToneMixerView } from './components/ToneMixerView';
 import { TopToolbar } from './components/TopToolbar';
+import { VolumeMixerView } from './components/VolumeMixerView';
 import { WavExportModal } from './components/WavExportModal';
 import {
   LAYER_COLORS,
@@ -20,7 +22,6 @@ import {
   getInstrumentDefinition,
 } from './constants/audioCatalog';
 import type {
-  BarFade,
   EffectId,
   ExportableSongJson,
   InstrumentId,
@@ -54,6 +55,7 @@ export default function App() {
 
   const [viewMode, setViewMode] = useState<ViewMode>('timeline');
   const [activeLayerId, setActiveLayerId] = useState<string>(() => project.layers[0]?.id ?? 'layer_main');
+  const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(() => new Set());
 
   // Transport state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -509,6 +511,9 @@ export default function App() {
         color: LAYER_COLORS[idx % LAYER_COLORS.length],
         locked: false,
         effectParams: JSON.parse(JSON.stringify(src.effectParams)),
+        volumeEnvelope: src.volumeEnvelope
+          ? src.volumeEnvelope.map((pt) => ({ ...pt, id: makeId('vp') }))
+          : undefined,
       };
       const clonedNotes: NoteItem[] = project.notes
         .filter((n) => n.layerId === id)
@@ -566,6 +571,7 @@ export default function App() {
         color: SECTION_COLORS[idx % SECTION_COLORS.length],
         enabled: true,
         skip: false,
+        hidden: false,
         volume: 1,
         locked: false,
       };
@@ -611,7 +617,11 @@ export default function App() {
         color: SECTION_COLORS[project.sections.length % SECTION_COLORS.length],
         enabled: sec.enabled ?? true,
         skip: Boolean(sec.skip),
+        hidden: Boolean(sec.hidden),
         volume: sec.volume ?? 1,
+        volumeEnvelope: sec.volumeEnvelope
+          ? sec.volumeEnvelope.map((pt) => ({ ...pt, id: makeId('svp') }))
+          : undefined,
         locked: false,
       };
 
@@ -636,30 +646,6 @@ export default function App() {
       }));
     },
     [project.sections, updateProject],
-  );
-
-  const handleUpdateBarFade = useCallback(
-    (bar: number, patch: Partial<BarFade>) => {
-      updateProject((p) => {
-        const existing = p.barFades.find((b) => b.bar === bar);
-        if (existing) {
-          return {
-            ...p,
-            barFades: p.barFades.map((b) => (b.bar === bar ? { ...b, ...patch } : b)),
-          };
-        }
-        const created: BarFade = {
-          bar,
-          fadeIn: false,
-          fadeInBeats: 1,
-          fadeOut: false,
-          fadeOutBeats: 1,
-          ...patch,
-        };
-        return { ...p, barFades: [...p.barFades, created] };
-      });
-    },
-    [updateProject],
   );
 
   const handleUpdateIsolation = useCallback(
@@ -714,7 +700,6 @@ export default function App() {
         const notesRequiredBars = Math.max(1, Math.ceil(maxNoteEndBeat / p.beatsPerBar));
 
         let nextSections = p.sections;
-        let nextBarFades = p.barFades;
         let nextIsolation = p.isolation;
         let nextBars = Math.max(p.bars, notesRequiredBars);
 
@@ -724,38 +709,6 @@ export default function App() {
             const barTo = Math.max(barFrom, Math.round(sec.barTo * factor));
             return { ...sec, barFrom, barTo };
           });
-
-          const fadeMap = new Map<number, BarFade>();
-          p.barFades.forEach((bf) => {
-            const mappedBar = Math.max(1, Math.round((bf.bar - 1) * factor) + 1);
-            const fadeInBeats = Math.max(
-              0.25,
-              Math.min(p.beatsPerBar, Number((bf.fadeInBeats * factor).toFixed(3))),
-            );
-            const fadeOutBeats = Math.max(
-              0.25,
-              Math.min(p.beatsPerBar, Number((bf.fadeOutBeats * factor).toFixed(3))),
-            );
-            const existing = fadeMap.get(mappedBar);
-            if (existing) {
-              fadeMap.set(mappedBar, {
-                bar: mappedBar,
-                fadeIn: existing.fadeIn || bf.fadeIn,
-                fadeInBeats: bf.fadeIn ? fadeInBeats : existing.fadeInBeats,
-                fadeOut: existing.fadeOut || bf.fadeOut,
-                fadeOutBeats: bf.fadeOut ? fadeOutBeats : existing.fadeOutBeats,
-              });
-            } else {
-              fadeMap.set(mappedBar, {
-                bar: mappedBar,
-                fadeIn: bf.fadeIn,
-                fadeInBeats,
-                fadeOut: bf.fadeOut,
-                fadeOutBeats,
-              });
-            }
-          });
-          nextBarFades = Array.from(fadeMap.values()).sort((a, b) => a.bar - b.bar);
 
           const pointA = roundToStep(p.isolation.pointABeat * factor, 0);
           const pointB = roundToStep(p.isolation.pointBBeat * factor, minNoteBeat);
@@ -774,13 +727,25 @@ export default function App() {
             ? Math.max(20, Math.min(400, Math.round(options.newBpm)))
             : p.bpm;
 
+        const scaledLayers = p.layers.map((layer) =>
+          layer.volumeEnvelope && layer.volumeEnvelope.length > 0
+            ? {
+                ...layer,
+                volumeEnvelope: layer.volumeEnvelope.map((pt) => ({
+                  ...pt,
+                  beat: roundToStep(pt.beat * factor, 0),
+                })),
+              }
+            : layer,
+        );
+
         return {
           ...p,
           bars: nextBars,
           bpm: nextBpm,
+          layers: scaledLayers,
           notes: scaledNotes,
           sections: nextSections,
-          barFades: nextBarFades,
           isolation: nextIsolation,
         };
       };
@@ -910,6 +875,7 @@ export default function App() {
         setIsPaused(false);
         setActiveProjectId(normalized.id);
         setActiveLayerId(normalized.layers[0]?.id ?? 'layer_main');
+        setSelectedNoteIds(new Set());
         setRulerBeat(0);
         setPlayheadBeat(0);
         return null;
@@ -976,6 +942,7 @@ export default function App() {
     setProjects((prev) => [fresh, ...prev]);
     setActiveProjectId(fresh.id);
     setActiveLayerId(fresh.layers[0].id);
+    setSelectedNoteIds(new Set());
     setRulerBeat(0);
     setPlayheadBeat(0);
   }, []);
@@ -985,6 +952,7 @@ export default function App() {
     setIsPlaying(false);
     setIsPaused(false);
     setActiveProjectId(id);
+    setSelectedNoteIds(new Set());
     setRulerBeat(0);
     setPlayheadBeat(0);
   }, []);
@@ -1003,6 +971,7 @@ export default function App() {
     });
     setActiveProjectId(normalized.id);
     setActiveLayerId(normalized.layers[0]?.id ?? 'layer_main');
+    setSelectedNoteIds(new Set());
     setRulerBeat(0);
     setPlayheadBeat(0);
   }, []);
@@ -1106,6 +1075,31 @@ export default function App() {
           canUndo={canUndoTimeline}
           canRedo={canRedoTimeline}
           layers={project.layers}
+          activeLayerId={activeLayerId}
+          onSelectActiveLayer={setActiveLayerId}
+          onUpdateLayer={handleUpdateLayer}
+          sections={project.sections}
+          onUpdateSection={handleUpdateSection}
+          isolation={project.isolation}
+          onUpdateIsolation={handleUpdateIsolation}
+          selectedIds={selectedNoteIds}
+          onChangeSelectedIds={setSelectedNoteIds}
+          rulerBeat={rulerBeat}
+          playheadBeat={playheadBeat}
+          isPlaying={isPlaying}
+          onSetRulerBeat={handleSetRulerBeat}
+          onAuditionNote={handleAuditionNote}
+          onTogglePlayStop={handleTogglePlayStop}
+          onTimeScaleProject={handleTimeScaleProject}
+        />
+      )}
+
+      {viewMode === 'layers' && (
+        <LayersSectionsView
+          bars={project.bars}
+          beatsPerBar={project.beatsPerBar}
+          notes={project.notes}
+          layers={project.layers}
           customEffects={project.customEffects ?? []}
           activeLayerId={activeLayerId}
           onSelectActiveLayer={setActiveLayerId}
@@ -1117,26 +1111,18 @@ export default function App() {
             setModalTargetLayerId(lid);
             setEffectsOpen(true);
           }}
-          masterVolume={project.masterVolume}
-          onChangeMasterVolume={(masterVolume) =>
-            updateProject((p) => ({ ...p, masterVolume }))
-          }
           sections={project.sections}
           onAddSection={handleAddSection}
           onUpdateSection={handleUpdateSection}
           onCopySection={handleCopySection}
           onDeleteSection={handleDeleteSection}
-          barFades={project.barFades}
-          onUpdateBarFade={handleUpdateBarFade}
-          isolation={project.isolation}
-          onUpdateIsolation={handleUpdateIsolation}
-          rulerBeat={rulerBeat}
-          playheadBeat={playheadBeat}
-          isPlaying={isPlaying}
-          onSetRulerBeat={handleSetRulerBeat}
-          onAuditionNote={handleAuditionNote}
-          onTogglePlayStop={handleTogglePlayStop}
-          onTimeScaleProject={handleTimeScaleProject}
+          onJumpToBar={(bar) => {
+            const targetBeat = Math.max(0, (bar - 1) * project.beatsPerBar);
+            handleSetRulerBeat(targetBeat);
+          }}
+          selectedNoteIds={selectedNoteIds}
+          onSelectNoteIds={setSelectedNoteIds}
+          onOpenTimeline={() => setViewMode('timeline')}
         />
       )}
 
@@ -1164,15 +1150,28 @@ export default function App() {
           canUndo={canUndoMixer}
           canRedo={canRedoMixer}
           onUpdateLayer={handleUpdateLayer}
-          onChangeMasterVolume={(masterVolume) =>
-            updateProject((p) => ({ ...p, masterVolume }))
-          }
           onAuditionLayer={(lid) => handleAuditionNote(60, lid)}
           onDeleteCustomEffect={handleDeleteCustomEffect}
           onApplyCustomEffectToLayer={(cfxId, lid) =>
             handleApplyCustomEffectToLayer(cfxId, lid, true)
           }
           onTogglePlayStop={handleTogglePlayStop}
+        />
+      )}
+
+      {viewMode === 'volume' && (
+        <VolumeMixerView
+          project={project}
+          activeLayerId={activeLayerId}
+          rulerBeat={rulerBeat}
+          playheadBeat={playheadBeat}
+          isPlaying={isPlaying}
+          onChangeMasterVolume={(masterVolume) =>
+            updateProject((p) => ({ ...p, masterVolume }))
+          }
+          onUpdateLayer={handleUpdateLayer}
+          onUpdateSection={handleUpdateSection}
+          onAddSection={handleAddSection}
         />
       )}
 
@@ -1263,6 +1262,7 @@ export default function App() {
           audioEngine.stopPlayback();
           setIsPlaying(false);
           setIsPaused(false);
+          setSelectedNoteIds(new Set());
           updateProject((p) => ({ ...p, notes: [] }));
           setClearConfirmOpen(false);
         }}

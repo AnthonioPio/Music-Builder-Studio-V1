@@ -5573,22 +5573,6 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
       "locked": true
     }
   ],
-  "barFades": [
-    {
-      "bar": 38,
-      "fadeIn": false,
-      "fadeInBeats": 0.5,
-      "fadeOut": false,
-      "fadeOutBeats": 2
-    },
-    {
-      "bar": 39,
-      "fadeIn": false,
-      "fadeInBeats": 0.5,
-      "fadeOut": true,
-      "fadeOutBeats": 2
-    }
-  ],
   "isolation": {
     "enabled": false,
     "pointABeat": 94,

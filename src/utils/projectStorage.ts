@@ -163,6 +163,18 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
         hidden: Boolean(l.hidden),
         locked: Boolean(l.locked),
       }),
+      ...(Array.isArray(l.volumeEnvelope)
+        ? {
+            volumeEnvelope: l.volumeEnvelope
+              .filter((p) => p && typeof p.beat === 'number' && typeof p.volume === 'number')
+              .map((p) => ({
+                id: typeof p.id === 'string' && p.id ? p.id : makeId('lvp'),
+                beat: Math.max(0, Number(p.beat)),
+                volume: Math.max(0, Math.min(1.5, Number(p.volume))),
+              }))
+              .sort((a, b) => a.beat - b.beat),
+          }
+        : {}),
     }));
   } else {
     // Auto-create layers referenced in notes (like "layer_main")
@@ -196,11 +208,22 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
           typeof s.volume === 'number' && !Number.isNaN(s.volume)
             ? Math.max(0, Math.min(1.5, s.volume))
             : 1,
+        ...(Array.isArray(s.volumeEnvelope)
+          ? {
+              volumeEnvelope: s.volumeEnvelope
+                .filter((p) => p && typeof p.progress === 'number' && typeof p.volume === 'number')
+                .map((p) => ({
+                  id: typeof p.id === 'string' && p.id ? p.id : makeId('svp'),
+                  progress: Math.max(0, Math.min(1, Number(p.progress))),
+                  volume: Math.max(0, Math.min(1.5, Number(p.volume))),
+                }))
+                .sort((a, b) => a.progress - b.progress),
+            }
+          : {}),
+        hidden: Boolean(s.hidden),
         locked: Boolean(s.locked),
       }))
     : [];
-
-  const barFades = Array.isArray(input.barFades) ? input.barFades : [];
 
   const isolation = input.isolation ?? {
     enabled: false,
@@ -219,7 +242,6 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
     notes: rawNotes,
     layers,
     sections,
-    barFades,
     isolation,
     masterVolume: typeof input.masterVolume === 'number' ? input.masterVolume : 0.9,
     toneGraph: syncToneGraphWithLayers(input.toneGraph, layers),
@@ -248,7 +270,6 @@ export function serializeProjectToCleanJson(project: ProjectData, includeStudioM
   if (includeStudioMeta) {
     base.layers = project.layers;
     base.sections = project.sections;
-    base.barFades = project.barFades;
     base.isolation = project.isolation;
     base.masterVolume = project.masterVolume;
     if (project.toneGraph) {

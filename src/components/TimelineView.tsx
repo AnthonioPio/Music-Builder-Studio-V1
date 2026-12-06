@@ -6,13 +6,12 @@ import {
   darkenHexColor,
   isBeatInLockedSection,
   isBlackKey,
+  isNoteHidden,
   isNoteLocked,
   isNoteSelectable,
   midiToNoteName,
 } from '../constants/audioCatalog';
 import type {
-  BarFade,
-  CustomToneEffect,
   IsolationRange,
   Layer,
   NoteItem,
@@ -21,10 +20,21 @@ import type {
   TimelineTool,
 } from '../types/music';
 import { makeId } from '../utils/projectStorage';
-import { SvgFollowPlayhead, SvgInspector, SvgIsolation, SvgLock, SvgTimeScale } from './Icons';
+import {
+  SvgChevronDown,
+  SvgFollowPlayhead,
+  SvgInspector,
+  SvgIsolation,
+  SvgLock,
+  SvgMute,
+  SvgTimeScale,
+  SvgUnlock,
+  SvgVolume,
+} from './Icons';
 import { TimelineFloatingToolbar } from './TimelineFloatingToolbar';
-import { InspectorTab, TimelineInspector } from './TimelineInspector';
+import { TimelineInspector } from './TimelineInspector';
 import { TimelineTimeScaleModal } from './TimelineTimeScaleModal';
+import { TimelineVolumePanel } from './TimelineVolumePanel';
 
 interface TimelineViewProps {
   bars: number;
@@ -41,25 +51,15 @@ interface TimelineViewProps {
   canUndo: boolean;
   canRedo: boolean;
   layers: Layer[];
-  customEffects?: CustomToneEffect[];
   activeLayerId: string;
   onSelectActiveLayer: (id: string) => void;
-  onAddLayer: () => void;
   onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
-  onCopyLayer: (id: string) => void;
-  onDeleteLayer: (id: string) => void;
-  onOpenLayerEffects: (layerId: string) => void;
-  masterVolume: number;
-  onChangeMasterVolume: (vol: number) => void;
   sections: Section[];
-  onAddSection: (barFrom?: number, barTo?: number) => void;
   onUpdateSection: (id: string, patch: Partial<Section>) => void;
-  onCopySection: (id: string, targetBar: number) => void;
-  onDeleteSection: (id: string) => void;
-  barFades: BarFade[];
-  onUpdateBarFade: (bar: number, patch: Partial<BarFade>) => void;
   isolation: IsolationRange;
   onUpdateIsolation: (patch: Partial<IsolationRange>) => void;
+  selectedIds: Set<string>;
+  onChangeSelectedIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   rulerBeat: number;
   playheadBeat: number;
   isPlaying: boolean;
@@ -103,25 +103,15 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   canUndo,
   canRedo,
   layers,
-  customEffects = [],
   activeLayerId,
   onSelectActiveLayer,
-  onAddLayer,
   onUpdateLayer,
-  onCopyLayer,
-  onDeleteLayer,
-  onOpenLayerEffects,
-  masterVolume,
-  onChangeMasterVolume,
   sections,
-  onAddSection,
   onUpdateSection,
-  onCopySection,
-  onDeleteSection,
-  barFades,
-  onUpdateBarFade,
   isolation,
   onUpdateIsolation,
+  selectedIds,
+  onChangeSelectedIds: setSelectedIds,
   rulerBeat,
   playheadBeat,
   isPlaying,
@@ -131,13 +121,16 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   onTimeScaleProject,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const noteViewportRef = useRef<HTMLDivElement | null>(null);
   const rulerCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const keysCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const layerMenuWrapRef = useRef<HTMLDivElement | null>(null);
 
   const [viewportSize, setViewportSize] = useState({ width: 900, height: 600 });
+  const [noteViewportHeight, setNoteViewportHeight] = useState<number>(400);
   const [beatWidth, setBeatWidth] = useState<number>(48);
-  const [scrollX, setScrollX] = useState<number>(0);
+  const [scrollX, setScrollX] = useState<number>(() => Math.max(0, rulerBeat * 48 - 120));
   // Start centered around C4 (MIDI 60)
   const [scrollY, setScrollY] = useState<number>(() => Math.max(0, (MAX_MIDI - 72) * ROW_HEIGHT));
   const [snapStep, setSnapStep] = useState<number>(0.25);
@@ -145,13 +138,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   const [activeTool, setActiveTool] = useState<TimelineTool>('draw');
   const [selectSubMode, setSelectSubMode] = useState<SelectSubMode>('replace');
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [clipboard, setClipboard] = useState<NoteItem[]>([]);
 
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   );
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('note');
+  const [layerMenuOpen, setLayerMenuOpen] = useState<boolean>(false);
   const [timeScaleModalOpen, setTimeScaleModalOpen] = useState<boolean>(false);
 
   const [hoverCell, setHoverCell] = useState<{ midi: number | null; beat: number | null }>({
@@ -173,11 +165,29 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const contentHeight = TOTAL_ROWS * ROW_HEIGHT;
 
   const maxScrollX = Math.max(0, contentWidth - Math.max(100, viewportSize.width - labelWidth));
-  const maxScrollY = Math.max(0, contentHeight - Math.max(100, viewportSize.height - RULER_HEIGHT));
+  const maxScrollY = Math.max(0, contentHeight - Math.max(100, noteViewportHeight));
 
   const layerMap = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
 
-  // Ensure selectedIds never retain notes belonging to hidden/muted layers or disabled sections
+  useEffect(() => {
+    if (!layerMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!layerMenuWrapRef.current?.contains(e.target as Node)) {
+        setLayerMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLayerMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [layerMenuOpen]);
+
+  // Ensure selectedIds never retain deleted notes or notes belonging to hidden layers/sections
   useEffect(() => {
     setSelectedIds((prev) => {
       if (prev.size === 0) return prev;
@@ -185,7 +195,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const next = new Set<string>();
       for (const id of prev) {
         const note = notes.find((n) => n.id === id);
-        if (!note || !isNoteSelectable(note, layerMap, sections, beatsPerBar)) {
+        if (!note || isNoteHidden(note, layerMap, sections, beatsPerBar)) {
           changed = true;
           continue;
         }
@@ -193,7 +203,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       }
       return changed ? next : prev;
     });
-  }, [notes, layerMap, sections, beatsPerBar]);
+  }, [notes, layerMap, sections, beatsPerBar, setSelectedIds]);
 
   const selectedNotes = useMemo(
     () => notes.filter((n) => selectedIds.has(n.id)),
@@ -202,7 +212,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   // Detect overlapping notes per MIDI pitch so they render transparently inside their row without overflowing
   const { overlappingNoteIds, sortedRenderNotes } = useMemo(() => {
-    const visible = notes.filter((n) => !layerMap.get(n.layerId)?.hidden);
+    const visible = notes.filter((n) => !isNoteHidden(n, layerMap, sections, beatsPerBar));
     const layerOrder = new Map(layers.map((l, idx) => [l.id, idx]));
 
     const byMidi = new Map<number, NoteItem[]>();
@@ -245,7 +255,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     });
 
     return { overlappingNoteIds: overlaps, sortedRenderNotes: renderOrder };
-  }, [notes, layers, layerMap, selectedIds, activeLayerId]);
+  }, [notes, layers, layerMap, sections, beatsPerBar, selectedIds, activeLayerId]);
 
   const getNoteVisualRect = useCallback(
     (note: NoteItem) => {
@@ -265,7 +275,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     [beatWidth, scrollX, scrollY],
   );
 
-  // Measure workspace viewport
+  // Measure workspace and note graph viewport separately (Volume Graph sits below Note Graph)
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -273,6 +283,18 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
         setViewportSize({ width: Math.max(300, width), height: Math.max(240, height) });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const el = noteViewportRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        setNoteViewportHeight(Math.max(100, Math.floor(entry.contentRect.height)));
       }
     });
     ro.observe(el);
@@ -300,7 +322,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const gridW = Math.max(100, viewportSize.width - labelWidth);
       const anchorX = anchorCanvasX ?? gridW / 2;
       const beatAtAnchor = (scrollX + anchorX) / beatWidth;
-      const nextBeatWidth = Math.max(16, Math.min(640, beatWidth * factor));
+      const nextBeatWidth = Math.max(16, Math.min(1536, beatWidth * factor));
       const nextScrollX = beatAtAnchor * nextBeatWidth - anchorX;
       setBeatWidth(nextBeatWidth);
       setScrollX(Math.max(0, nextScrollX));
@@ -514,15 +536,16 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const secEnabled = sec.enabled !== false;
       const secLocked = Boolean(sec.locked);
       const secSkipped = Boolean(sec.skip);
+      const secHidden = Boolean(sec.hidden);
       ctx.fillStyle = secSkipped
         ? 'rgba(244, 63, 94, 0.16)'
-        : secEnabled
+        : secEnabled && !secHidden
           ? `${sec.color}33`
           : `${sec.color}14`;
       ctx.fillRect(drawX, 1, drawW, 14);
       ctx.fillStyle = secSkipped
         ? '#FB7185'
-        : secEnabled
+        : secEnabled && !secHidden
           ? sec.color
           : `${sec.color}55`;
       ctx.fillRect(drawX, 1, drawW, 2);
@@ -532,10 +555,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         ctx.beginPath();
         ctx.rect(drawX + 2, 1, drawW - 4, 14);
         ctx.clip();
-        ctx.fillStyle = secSkipped ? '#FDA4AF' : secEnabled ? '#E2E8F0' : '#94A3B8';
+        ctx.fillStyle = secSkipped ? '#FDA4AF' : secEnabled && !secHidden ? '#E2E8F0' : '#94A3B8';
         ctx.font = '600 10px "Plus Jakarta Sans", sans-serif';
         ctx.textBaseline = 'middle';
         const tags: string[] = [];
+        if (secHidden) tags.push('Hidden');
         if (secSkipped) tags.push('Skip');
         if (!secEnabled) tags.push('Off');
         if (secLocked) tags.push('Locked');
@@ -582,28 +606,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         ctx.font = '600 11px "JetBrains Mono", monospace';
         ctx.textBaseline = 'middle';
         ctx.fillText(String(barNum), x + 5, 29);
-
-        // Fade-in / Fade-out badges on bar ruler
-        const bf = barFades.find((f) => f.bar === barNum);
-        if (bf?.fadeIn) {
-          ctx.fillStyle = '#F59E0B';
-          ctx.beginPath();
-          ctx.moveTo(x + 2, RULER_HEIGHT - 2);
-          ctx.lineTo(x + 12, RULER_HEIGHT - 2);
-          ctx.lineTo(x + 12, RULER_HEIGHT - 8);
-          ctx.closePath();
-          ctx.fill();
-        }
-        if (bf?.fadeOut) {
-          const barEndX = Math.min(totalBeats, b + beatsPerBar) * beatWidth - scrollX;
-          ctx.fillStyle = '#F59E0B';
-          ctx.beginPath();
-          ctx.moveTo(barEndX - 12, RULER_HEIGHT - 8);
-          ctx.lineTo(barEndX - 12, RULER_HEIGHT - 2);
-          ctx.lineTo(barEndX - 2, RULER_HEIGHT - 2);
-          ctx.closePath();
-          ctx.fill();
-        }
       } else if (beatWidth >= 34 && b < totalBeats) {
         const beatInBar = (b % beatsPerBar) + 1;
         ctx.fillStyle = '#64748B';
@@ -662,7 +664,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     ctx.lineTo(width, RULER_HEIGHT - 0.5);
     ctx.stroke();
   }, [
-    barFades,
     bars,
     beatWidth,
     beatsPerBar,
@@ -682,7 +683,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   useEffect(() => {
     const canvas = keysCanvasRef.current;
     if (!canvas) return;
-    const height = Math.max(100, viewportSize.height - RULER_HEIGHT);
+    const height = Math.max(100, noteViewportHeight);
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.floor(labelWidth * dpr);
     canvas.height = Math.floor(height * dpr);
@@ -736,14 +737,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     ctx.moveTo(labelWidth - 0.5, 0);
     ctx.lineTo(labelWidth - 0.5, height);
     ctx.stroke();
-  }, [hoverCell.midi, labelWidth, scrollY, viewportSize.height]);
+  }, [hoverCell.midi, labelWidth, noteViewportHeight, scrollY]);
 
   // Draw Main Note Graph Canvas
   useEffect(() => {
     const canvas = gridCanvasRef.current;
     if (!canvas) return;
     const width = Math.max(100, viewportSize.width - labelWidth);
-    const height = Math.max(100, viewportSize.height - RULER_HEIGHT);
+    const height = Math.max(100, noteViewportHeight);
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
@@ -845,36 +846,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       ctx.fillRect(Math.max(0, songEndX), 0, width - Math.max(0, songEndX), height);
     }
 
-    // 3. Bar Fade In / Out visual overlays
-    for (const bf of barFades) {
-      if (!bf.fadeIn && !bf.fadeOut) continue;
-      const barStartX = (bf.bar - 1) * beatsPerBar * beatWidth - scrollX;
-      const barEndX = Math.min(totalBeats, bf.bar * beatsPerBar) * beatWidth - scrollX;
-      if (barEndX < 0 || barStartX > width) continue;
-
-      if (bf.fadeIn && bf.fadeInBeats > 0) {
-        const fadeW = bf.fadeInBeats * beatWidth;
-        ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
-        ctx.beginPath();
-        ctx.moveTo(barStartX, 0);
-        ctx.lineTo(barStartX + fadeW, 0);
-        ctx.lineTo(barStartX, 36);
-        ctx.closePath();
-        ctx.fill();
-      }
-      if (bf.fadeOut && bf.fadeOutBeats > 0) {
-        const fadeW = bf.fadeOutBeats * beatWidth;
-        ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
-        ctx.beginPath();
-        ctx.moveTo(barEndX, 0);
-        ctx.lineTo(barEndX - fadeW, 0);
-        ctx.lineTo(barEndX, 36);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
-
-    // 4. Point A - B Isolation outside shading
+    // 3. Point A - B Isolation outside shading
     if (isolation.enabled) {
       const aX = Math.min(isolation.pointABeat, isolation.pointBBeat) * beatWidth - scrollX;
       const bX = Math.max(isolation.pointABeat, isolation.pointBBeat) * beatWidth - scrollX;
@@ -898,16 +870,19 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       }
     }
 
-    // 4b. Skipped, Disabled & Locked section overlay shading
+    // 4. Hidden, Skipped, Disabled & Locked section overlay shading
     for (const sec of sections) {
-      if (sec.enabled !== false && !sec.locked && !sec.skip) continue;
+      if (sec.enabled !== false && !sec.locked && !sec.skip && !sec.hidden) continue;
       const secStartX = (sec.barFrom - 1) * beatsPerBar * beatWidth - scrollX;
       const secEndX = sec.barTo * beatsPerBar * beatWidth - scrollX;
       if (secEndX < 0 || secStartX > width) continue;
       const drawX = Math.max(0, secStartX);
       const drawW = Math.min(width, secEndX) - drawX;
       if (drawW <= 0) continue;
-      if (sec.skip) {
+      if (sec.hidden) {
+        ctx.fillStyle = 'rgba(5, 7, 11, 0.52)';
+        ctx.fillRect(drawX, 0, drawW, height);
+      } else if (sec.skip) {
         ctx.fillStyle = 'rgba(244, 63, 94, 0.08)';
         ctx.fillRect(drawX, 0, drawW, height);
         ctx.save();
@@ -935,7 +910,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     // 5. Render Notes (overlapping same-pitch notes render transparently within their row)
     for (const note of sortedRenderNotes) {
       const layer = layerMap.get(note.layerId);
-      if (layer?.hidden) continue;
+      if (isNoteHidden(note, layerMap, sections, beatsPerBar)) continue;
 
       const row = MAX_MIDI - note.midi;
       if (row < startRow - 1 || row > endRow + 1) continue;
@@ -1055,7 +1030,6 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     }
   }, [
     activeLayerId,
-    barFades,
     beatWidth,
     beatsPerBar,
     getNoteVisualRect,
@@ -1076,7 +1050,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     snapStep,
     sortedRenderNotes,
     totalBeats,
-    viewportSize.height,
+    noteViewportHeight,
     viewportSize.width,
   ]);
 
@@ -1476,7 +1450,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const newMidY = (pts[0].y + pts[1].y) / 2;
 
       const scale = newDistX / pinchStateRef.current.distX;
-      const nextBw = Math.max(16, Math.min(640, pinchStateRef.current.beatWidth * scale));
+      const nextBw = Math.max(16, Math.min(1536, pinchStateRef.current.beatWidth * scale));
       const dx = newMidX - pinchStateRef.current.midX;
       const dy = newMidY - pinchStateRef.current.midY;
 
@@ -1718,8 +1692,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           />
         </div>
 
-        {/* Bottom Row: Frozen Left Piano Keys + Main Note Graph Canvas */}
-        <div className="flex-1 min-h-0 flex overflow-hidden relative">
+        {/* Middle Row: Frozen Left Piano Keys + Main Note Graph Canvas */}
+        <div
+          ref={noteViewportRef}
+          className="flex-1 min-h-0 flex overflow-hidden relative"
+        >
           {/* Frozen Left Note Labels */}
           <canvas
             ref={keysCanvasRef}
@@ -1805,40 +1782,170 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             </button>
 
             {activeLayer && (
-              <button
-                type="button"
-                onClick={() => {
-                  setInspectorTab('layers');
-                  setInspectorOpen(true);
-                }}
-                title={
-                  activeLayer.muted
-                    ? 'Active layer for new notes (Muted)'
-                    : 'Active layer for new notes'
-                }
-                className={`h-9 px-2.5 rounded-lg backdrop-blur-md border text-xs flex items-center gap-2 shadow-lg cursor-pointer ${
-                  activeLayer.muted
-                    ? 'bg-[#1F242E]/95 border-slate-600/50 text-slate-400'
-                    : 'bg-[#131722]/90 border-white/[0.1] text-slate-200'
-                }`}
-              >
-                <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{
-                    backgroundColor: activeLayer.muted
-                      ? activeLayer.locked
-                        ? darkenHexColor(MUTED_LAYER_COLOR, 0.25)
-                        : MUTED_LAYER_COLOR
-                      : activeLayer.locked
-                        ? darkenHexColor(activeLayer.color, 0.38)
-                        : activeLayer.color,
-                  }}
-                />
-                <span className="max-w-[100px] truncate">{activeLayer.name}</span>
-                {activeLayer.locked && (
-                  <SvgLock className="w-3 h-3 text-amber-400 shrink-0" />
+              <div ref={layerMenuWrapRef} className="relative">
+                <button
+                  type="button"
+                  aria-expanded={layerMenuOpen}
+                  aria-haspopup="listbox"
+                  onClick={() => setLayerMenuOpen((o) => !o)}
+                  title={
+                    activeLayer.muted
+                      ? 'Select active layer (Currently Muted)'
+                      : 'Select active layer'
+                  }
+                  className={`h-9 px-2.5 rounded-lg backdrop-blur-md border text-xs flex items-center gap-2 shadow-lg cursor-pointer transition-colors ${
+                    layerMenuOpen
+                      ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                      : activeLayer.muted
+                        ? 'bg-[#1F242E]/95 border-slate-600/50 text-slate-400 hover:text-slate-200'
+                        : 'bg-[#131722]/90 border-white/[0.1] text-slate-200 hover:border-white/25'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{
+                      backgroundColor: activeLayer.muted
+                        ? activeLayer.locked
+                          ? darkenHexColor(MUTED_LAYER_COLOR, 0.25)
+                          : MUTED_LAYER_COLOR
+                        : activeLayer.locked
+                          ? darkenHexColor(activeLayer.color, 0.38)
+                          : activeLayer.color,
+                    }}
+                  />
+                  <span className="max-w-[110px] truncate">{activeLayer.name}</span>
+                  {activeLayer.muted && (
+                    <SvgMute className="w-3 h-3 text-rose-400 shrink-0" />
+                  )}
+                  {activeLayer.locked && (
+                    <SvgLock className="w-3 h-3 text-amber-400 shrink-0" />
+                  )}
+                  <SvgChevronDown
+                    className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                      layerMenuOpen ? 'rotate-180 text-amber-300' : ''
+                    }`}
+                  />
+                </button>
+
+                {layerMenuOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Select Active Layer"
+                    className="absolute right-0 top-full mt-1.5 w-[276px] sm:w-[296px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-40 space-y-1"
+                  >
+                    <div className="px-2 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                      <span>Active Layer</span>
+                      <span>Mute / Lock</span>
+                    </div>
+                    <div className="max-h-[260px] overflow-y-auto studio-scroll space-y-1">
+                      {layers.map((layer) => {
+                        const isSelected = layer.id === activeLayerId;
+                        const isLocked = Boolean(layer.locked);
+                        const isMuted = Boolean(layer.muted);
+                        const dotColor = isMuted
+                          ? MUTED_LAYER_COLOR
+                          : isLocked
+                            ? darkenHexColor(layer.color, 0.38)
+                            : layer.color;
+                        return (
+                          <div
+                            key={layer.id}
+                            role="option"
+                            aria-selected={isSelected}
+                            className={`w-full px-2 py-1.5 rounded-lg text-xs flex items-center justify-between gap-2 transition-colors border ${
+                              isSelected
+                                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                                : 'border-transparent text-slate-200 hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectActiveLayer(layer.id);
+                                setLayerMenuOpen(false);
+                              }}
+                              className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer py-0.5"
+                            >
+                              <span
+                                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                  isSelected ? 'ring-2 ring-amber-300/70 ring-offset-1 ring-offset-[#131722]' : ''
+                                }`}
+                                style={{ backgroundColor: dotColor }}
+                              />
+                              <span className={`truncate ${isSelected ? 'font-semibold text-amber-200' : ''}`}>
+                                {layer.name}
+                              </span>
+                              {isSelected && (
+                                <span className="shrink-0 text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 font-semibold">
+                                  Active
+                                </span>
+                              )}
+                              {layer.hidden && (
+                                <span className="shrink-0 text-[10px] text-slate-400">
+                                  Hidden
+                                </span>
+                              )}
+                            </button>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isLocked}
+                                aria-label={isMuted ? `Unmute ${layer.name}` : `Mute ${layer.name}`}
+                                aria-pressed={isMuted}
+                                title={
+                                  isLocked
+                                    ? 'Unlock layer to change mute'
+                                    : isMuted
+                                      ? `Unmute ${layer.name}`
+                                      : `Mute ${layer.name}`
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onUpdateLayer(layer.id, { muted: !isMuted });
+                                }}
+                                className={`w-7 h-7 rounded-md border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                  isMuted
+                                    ? 'bg-rose-500/20 border-rose-500/45 text-rose-300 hover:bg-rose-500/30'
+                                    : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white hover:border-white/25'
+                                }`}
+                              >
+                                {isMuted ? (
+                                  <SvgMute className="w-3.5 h-3.5" />
+                                ) : (
+                                  <SvgVolume className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                aria-label={isLocked ? `Unlock ${layer.name}` : `Lock ${layer.name}`}
+                                aria-pressed={isLocked}
+                                title={isLocked ? `Unlock ${layer.name}` : `Lock ${layer.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onUpdateLayer(layer.id, { locked: !isLocked });
+                                }}
+                                className={`w-7 h-7 rounded-md border flex items-center justify-center transition-colors cursor-pointer ${
+                                  isLocked
+                                    ? 'bg-amber-500/20 border-amber-500/45 text-amber-300 hover:bg-amber-500/30'
+                                    : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white hover:border-white/25'
+                                }`}
+                              >
+                                {isLocked ? (
+                                  <SvgLock className="w-3.5 h-3.5" />
+                                ) : (
+                                  <SvgUnlock className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
-              </button>
+              </div>
             )}
 
             {!inspectorOpen && (
@@ -1875,42 +1982,41 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             canRedo={canRedo}
           />
         </div>
+
+        {/* Synchronized Single Volume Graph Below Note Graph */}
+        <TimelineVolumePanel
+          layers={layers}
+          sections={sections}
+          activeLayerId={activeLayerId}
+          bars={bars}
+          beatsPerBar={beatsPerBar}
+          beatWidth={beatWidth}
+          scrollX={scrollX}
+          labelWidth={labelWidth}
+          gridWidth={Math.max(100, viewportSize.width - labelWidth)}
+          snapStep={snapStep}
+          rulerBeat={rulerBeat}
+          playheadBeat={playheadBeat}
+          isPlaying={isPlaying}
+          isolation={isolation}
+          onPanHorizontal={(nextX) => setScrollX(clampScroll(nextX, scrollY).x)}
+          onZoomHorizontal={(factor, anchorX) => handleZoom(factor, anchorX)}
+          onUpdateLayer={onUpdateLayer}
+          onUpdateSection={onUpdateSection}
+        />
       </div>
 
       {/* Collapsible Right Inspector Sidebar */}
       <TimelineInspector
         isOpen={inspectorOpen}
         onClose={() => setInspectorOpen(false)}
-        activeTab={inspectorTab}
-        onChangeTab={setInspectorTab}
         selectedNotes={selectedNotes}
         onUpdateSelectedNotes={handleUpdateSelectedNotes}
         onDeleteSelectedNotes={handleDeleteSelected}
         layers={layers}
-        customEffects={customEffects}
-        activeLayerId={activeLayerId}
-        onSelectActiveLayer={onSelectActiveLayer}
-        onAddLayer={onAddLayer}
-        onUpdateLayer={onUpdateLayer}
-        onCopyLayer={onCopyLayer}
-        onDeleteLayer={onDeleteLayer}
-        onOpenLayerEffects={onOpenLayerEffects}
-        masterVolume={masterVolume}
-        onChangeMasterVolume={onChangeMasterVolume}
         sections={sections}
         bars={bars}
         beatsPerBar={beatsPerBar}
-        onAddSection={onAddSection}
-        onUpdateSection={onUpdateSection}
-        onCopySection={onCopySection}
-        onDeleteSection={onDeleteSection}
-        onJumpToBar={(bar) => {
-          const targetBeat = Math.max(0, (bar - 1) * beatsPerBar);
-          onSetRulerBeat(targetBeat);
-          setScrollX(Math.max(0, targetBeat * beatWidth - 40));
-        }}
-        barFades={barFades}
-        onUpdateBarFade={onUpdateBarFade}
         isolation={isolation}
         onUpdateIsolation={onUpdateIsolation}
         rulerBeat={rulerBeat}

@@ -1,4 +1,4 @@
-export type ViewMode = 'timeline' | 'sheet' | 'mixer' | 'piano';
+export type ViewMode = 'timeline' | 'layers' | 'sheet' | 'mixer' | 'volume' | 'piano';
 
 export type TimelineTool = 'draw' | 'move' | 'erase' | 'select' | 'pan';
 
@@ -39,6 +39,18 @@ export type EffectParamValues = Record<string, number | boolean>;
 
 export type LayerEffectsMap = Record<string, EffectParamValues>;
 
+export interface LayerVolumePoint {
+  id: string;
+  beat: number;
+  volume: number;
+}
+
+export interface SectionVolumePoint {
+  id: string;
+  progress: number;
+  volume: number;
+}
+
 export interface NoteItem {
   id: string;
   midi: number;
@@ -58,6 +70,7 @@ export interface Layer {
   effectEnabled: boolean;
   effectParams: LayerEffectsMap;
   volume: number;
+  volumeEnvelope?: LayerVolumePoint[];
   muted: boolean;
   hidden: boolean;
   locked?: boolean;
@@ -71,16 +84,10 @@ export interface Section {
   color: string;
   enabled?: boolean;
   skip?: boolean;
+  hidden?: boolean;
   volume?: number;
+  volumeEnvelope?: SectionVolumePoint[];
   locked?: boolean;
-}
-
-export interface BarFade {
-  bar: number;
-  fadeIn: boolean;
-  fadeInBeats: number;
-  fadeOut: boolean;
-  fadeOutBeats: number;
 }
 
 export interface IsolationRange {
@@ -154,7 +161,6 @@ export interface ProjectData {
   notes: NoteItem[];
   layers: Layer[];
   sections: Section[];
-  barFades: BarFade[];
   isolation: IsolationRange;
   masterVolume: number;
   toneGraph?: ToneGraph;
@@ -171,7 +177,6 @@ export interface ExportableSongJson {
   notes: NoteItem[];
   layers?: Layer[];
   sections?: Section[];
-  barFades?: BarFade[];
   isolation?: IsolationRange;
   masterVolume?: number;
   toneGraph?: ToneGraph;
