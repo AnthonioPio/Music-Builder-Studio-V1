@@ -9,7 +9,6 @@ import type {
 } from '../types/music';
 import { makeId } from '../utils/projectStorage';
 import {
-  SvgCheck,
   SvgChevronDown,
   SvgClear,
   SvgLock,
@@ -22,10 +21,7 @@ import {
 } from './Icons';
 
 export type VolumeGraphTool = 'select' | 'add' | 'pan' | 'zoom';
-
-export type VolumeTargetRef =
-  | { kind: 'layer'; id: string }
-  | { kind: 'section'; id: string };
+export type VolumeGraphTab = 'layers' | 'section';
 
 interface TimelineVolumePanelProps {
   layers: Layer[];
@@ -54,9 +50,20 @@ interface InternalPoint {
   volume: number;
 }
 
+interface SectionRenderEntry {
+  section: Section;
+  startBeat: number;
+  endBeat: number;
+  spanBeats: number;
+  color: string;
+  muted: boolean;
+  locked: boolean;
+  points: InternalPoint[];
+}
+
 const MAX_ENV_VOL = 1.5;
 const GRAPH_HEIGHT = 148;
-const PAD_TOP = 14;
+const PAD_TOP = 16;
 const PAD_BOTTOM = 16;
 
 const TOOL_OPTIONS: Array<{
@@ -115,69 +122,161 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const axisCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const targetMenuRef = useRef<HTMLDivElement | null>(null);
   const toolMenuRef = useRef<HTMLDivElement | null>(null);
+  const prevRulerBeatRef = useRef<number>(rulerBeat);
 
   const [collapsed, setCollapsed] = useState<boolean>(false);
-  const [target, setTarget] = useState<VolumeTargetRef>(() => ({
-    kind: 'layer',
-    id: activeLayerId || layers[0]?.id || '',
-  }));
+  const [activeTab, setActiveTab] = useState<VolumeGraphTab>('layers');
   const [tool, setTool] = useState<VolumeGraphTool>('add');
-  const [targetMenuOpen, setTargetMenuOpen] = useState<boolean>(false);
   const [toolMenuOpen, setToolMenuOpen] = useState<boolean>(false);
-  const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
+  const [focusedSectionId, setFocusedSectionId] = useState<string>(
+    () => sections[0]?.id ?? '',
+  );
+  const [selectedPointRef, setSelectedPointRef] = useState<{
+    tab: VolumeGraphTab;
+    ownerId: string;
+    pointId: string;
+  } | null>(null);
   const [isPanning, setIsPanning] = useState<boolean>(false);
   const [hoverInfo, setHoverInfo] = useState<{
     beat: number;
     volume: number;
     hoveredPointId: string | null;
+    hoveredOwnerId: string | null;
+    outsideSection?: boolean;
   } | null>(null);
 
   const dragRef = useRef<
-    | { kind: 'point'; pointId: string }
+    | { kind: 'point'; tab: VolumeGraphTab; ownerId: string; pointId: string }
     | { kind: 'pan'; startX: number; origScrollX: number }
     | null
   >(null);
 
-  // Fall back cleanly if a layer or section is deleted
+  const totalBeats = Math.max(1, bars * beatsPerBar);
+
+  // Active layer automatically follows Timeline activeLayerId
+  const activeLayer = useMemo(
+    () => layers.find((l) => l.id === activeLayerId) ?? layers[0] ?? null,
+    [activeLayerId, layers],
+  );
+
+  // Precompute all sections positioned along their beat ranges
+  const sectionEntries: SectionRenderEntry[] = useMemo(
+    () =>
+      sections.map((sec) => {
+        const startBeat = Math.max(0, (sec.barFrom - 1) * beatsPerBar);
+        const spanBeats = Math.max(
+          beatsPerBar,
+          (sec.barTo - sec.barFrom + 1) * beatsPerBar,
+        );
+        const endBeat = startBeat + spanBeats;
+        const pts: InternalPoint[] = (sec.volumeEnvelope ?? [])
+          .map((p) => ({
+            id: p.id,
+            beat: startBeat + Math.max(0, Math.min(1, p.progress)) * spanBeats,
+            volume: p.volume,
+          }))
+          .sort((a, b) => a.beat - b.beat);
+        return {
+          section: sec,
+          startBeat,
+          endBeat,
+          spanBeats,
+          color: normalizeHexColor(sec.color, '#38BDF8'),
+          muted: sec.enabled === false,
+          locked: Boolean(sec.locked),
+          points: pts,
+        };
+      }),
+    [beatsPerBar, sections],
+  );
+
+  // Sync focused section when rulerBeat actually moves into a section
   useEffect(() => {
-    if (target.kind === 'layer') {
-      if (!layers.some((l) => l.id === target.id)) {
-        setTarget({
-          kind: 'layer',
-          id: layers.find((l) => l.id === activeLayerId)?.id ?? layers[0]?.id ?? '',
-        });
+    if (prevRulerBeatRef.current === rulerBeat) return;
+    prevRulerBeatRef.current = rulerBeat;
+    const matches = sectionEntries.filter(
+      (e) => rulerBeat >= e.startBeat && rulerBeat <= e.endBeat,
+    );
+    if (matches.length > 0) {
+      const preferred =
+        matches.find((e) => e.section.id === focusedSectionId) ??
+        matches[matches.length - 1];
+      setFocusedSectionId(preferred.section.id);
+    }
+  }, [focusedSectionId, rulerBeat, sectionEntries]);
+
+  // Keep focusedSectionId valid if sections are added/deleted
+  useEffect(() => {
+    if (sectionEntries.length === 0) {
+      if (focusedSectionId !== '') setFocusedSectionId('');
+      return;
+    }
+    if (!sectionEntries.some((e) => e.section.id === focusedSectionId)) {
+      const atRuler = sectionEntries.find(
+        (e) => rulerBeat >= e.startBeat && rulerBeat <= e.endBeat,
+      );
+      setFocusedSectionId(
+        atRuler?.section.id ?? sectionEntries[0].section.id,
+      );
+    }
+  }, [focusedSectionId, rulerBeat, sectionEntries]);
+
+  const focusedSectionEntry = useMemo(
+    () =>
+      sectionEntries.find((e) => e.section.id === focusedSectionId) ??
+      sectionEntries[0] ??
+      null,
+    [focusedSectionId, sectionEntries],
+  );
+
+  // Layer points for activeLayer
+  const layerPoints: InternalPoint[] = useMemo(() => {
+    if (!activeLayer) return [];
+    return (activeLayer.volumeEnvelope ?? [])
+      .map((p) => ({
+        id: p.id,
+        beat: Math.max(0, Math.min(totalBeats, p.beat)),
+        volume: p.volume,
+      }))
+      .sort((a, b) => a.beat - b.beat);
+  }, [activeLayer, totalBeats]);
+
+  // Keep selectedPointRef valid across tab/layer/section updates
+  useEffect(() => {
+    if (!selectedPointRef) return;
+    if (selectedPointRef.tab !== activeTab) {
+      setSelectedPointRef(null);
+      return;
+    }
+    if (activeTab === 'layers') {
+      if (
+        !activeLayer ||
+        selectedPointRef.ownerId !== activeLayer.id ||
+        !layerPoints.some((p) => p.id === selectedPointRef.pointId)
+      ) {
+        setSelectedPointRef(null);
       }
-    } else if (!sections.some((s) => s.id === target.id)) {
-      if (layers.length > 0) {
-        setTarget({
-          kind: 'layer',
-          id: layers.find((l) => l.id === activeLayerId)?.id ?? layers[0]?.id ?? '',
-        });
-      } else if (sections.length > 0) {
-        setTarget({ kind: 'section', id: sections[0].id });
+    } else {
+      const owner = sectionEntries.find(
+        (e) => e.section.id === selectedPointRef.ownerId,
+      );
+      if (!owner || !owner.points.some((p) => p.id === selectedPointRef.pointId)) {
+        setSelectedPointRef(null);
       }
     }
-  }, [activeLayerId, layers, sections, target]);
+  }, [activeLayer, activeTab, layerPoints, sectionEntries, selectedPointRef]);
 
-  // Outside click / Escape closes dropdowns
+  // Close tool menu on outside click / Escape
   useEffect(() => {
-    if (!targetMenuOpen && !toolMenuOpen) return;
+    if (!toolMenuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      const node = e.target as Node;
-      if (targetMenuOpen && !targetMenuRef.current?.contains(node)) {
-        setTargetMenuOpen(false);
-      }
-      if (toolMenuOpen && !toolMenuRef.current?.contains(node)) {
+      if (!toolMenuRef.current?.contains(e.target as Node)) {
         setToolMenuOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setTargetMenuOpen(false);
-        setToolMenuOpen(false);
-      }
+      if (e.key === 'Escape') setToolMenuOpen(false);
     };
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -185,121 +284,38 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [targetMenuOpen, toolMenuOpen]);
+  }, [toolMenuOpen]);
 
-  const totalBeats = Math.max(1, bars * beatsPerBar);
-
-  const selectedLayer =
-    target.kind === 'layer'
-      ? layers.find((l) => l.id === target.id) ?? layers[0] ?? null
-      : null;
-  const selectedSection =
-    target.kind === 'section'
-      ? sections.find((s) => s.id === target.id) ?? null
-      : null;
-
-  const isSectionTarget = target.kind === 'section' && selectedSection !== null;
-
-  const rangeStartBeat = isSectionTarget
-    ? Math.max(0, (selectedSection.barFrom - 1) * beatsPerBar)
-    : 0;
-  const rangeSpanBeats = isSectionTarget
-    ? Math.max(
-        beatsPerBar,
-        (selectedSection.barTo - selectedSection.barFrom + 1) * beatsPerBar,
-      )
-    : totalBeats;
-  const rangeEndBeat = isSectionTarget
-    ? rangeStartBeat + rangeSpanBeats
-    : totalBeats;
-
-  const accentColor = isSectionTarget
-    ? normalizeHexColor(selectedSection.color, '#38BDF8')
-    : normalizeHexColor(selectedLayer?.color ?? '#F59E0B', '#F59E0B');
-
-  const isTargetLocked = isSectionTarget
-    ? Boolean(selectedSection.locked)
-    : Boolean(selectedLayer?.locked);
-
-  const isTargetMuted = isSectionTarget
-    ? selectedSection.enabled === false
-    : Boolean(selectedLayer?.muted);
-
-  const baseVolume = isSectionTarget
-    ? typeof selectedSection.volume === 'number'
-      ? selectedSection.volume
-      : 1
-    : selectedLayer?.volume ?? 0.85;
-
-  const points: InternalPoint[] = useMemo(() => {
-    if (isSectionTarget && selectedSection) {
-      return (selectedSection.volumeEnvelope ?? [])
-        .map((p) => ({
-          id: p.id,
-          beat:
-            rangeStartBeat +
-            Math.max(0, Math.min(1, p.progress)) * rangeSpanBeats,
-          volume: p.volume,
-        }))
-        .sort((a, b) => a.beat - b.beat);
-    }
-    if (selectedLayer) {
-      return (selectedLayer.volumeEnvelope ?? [])
-        .map((p) => ({
-          id: p.id,
-          beat: Math.max(0, Math.min(totalBeats, p.beat)),
-          volume: p.volume,
-        }))
-        .sort((a, b) => a.beat - b.beat);
-    }
-    return [];
-  }, [
-    isSectionTarget,
-    rangeSpanBeats,
-    rangeStartBeat,
-    selectedLayer,
-    selectedSection,
-    totalBeats,
-  ]);
-
-  useEffect(() => {
-    if (selectedPointId && !points.some((p) => p.id === selectedPointId)) {
-      setSelectedPointId(null);
-    }
-  }, [points, selectedPointId]);
-
-  const commitPoints = useCallback(
-    (next: InternalPoint[]) => {
+  const commitLayerPoints = useCallback(
+    (layer: Layer, next: InternalPoint[]) => {
       const sorted = [...next].sort((a, b) => a.beat - b.beat);
-      if (isSectionTarget && selectedSection) {
-        const nextEnv: SectionVolumePoint[] = sorted.map((p) => ({
-          id: p.id,
-          progress: Math.max(
-            0,
-            Math.min(1, (p.beat - rangeStartBeat) / Math.max(0.25, rangeSpanBeats)),
-          ),
-          volume: p.volume,
-        }));
-        onUpdateSection(selectedSection.id, { volumeEnvelope: nextEnv });
-      } else if (selectedLayer) {
-        const nextEnv: LayerVolumePoint[] = sorted.map((p) => ({
-          id: p.id,
-          beat: Math.max(0, Math.min(totalBeats, p.beat)),
-          volume: p.volume,
-        }));
-        onUpdateLayer(selectedLayer.id, { volumeEnvelope: nextEnv });
-      }
+      const nextEnv: LayerVolumePoint[] = sorted.map((p) => ({
+        id: p.id,
+        beat: Math.max(0, Math.min(totalBeats, p.beat)),
+        volume: p.volume,
+      }));
+      onUpdateLayer(layer.id, { volumeEnvelope: nextEnv });
     },
-    [
-      isSectionTarget,
-      onUpdateLayer,
-      onUpdateSection,
-      rangeSpanBeats,
-      rangeStartBeat,
-      selectedLayer,
-      selectedSection,
-      totalBeats,
-    ],
+    [onUpdateLayer, totalBeats],
+  );
+
+  const commitSectionPoints = useCallback(
+    (entry: SectionRenderEntry, next: InternalPoint[]) => {
+      const sorted = [...next].sort((a, b) => a.beat - b.beat);
+      const nextEnv: SectionVolumePoint[] = sorted.map((p) => ({
+        id: p.id,
+        progress: Math.max(
+          0,
+          Math.min(
+            1,
+            (p.beat - entry.startBeat) / Math.max(0.25, entry.spanBeats),
+          ),
+        ),
+        volume: p.volume,
+      }));
+      onUpdateSection(entry.section.id, { volumeEnvelope: nextEnv });
+    },
+    [onUpdateSection],
   );
 
   const plotH = Math.max(40, GRAPH_HEIGHT - PAD_TOP - PAD_BOTTOM);
@@ -333,28 +349,25 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
   );
 
   const snapBeatInRange = useCallback(
-    (rawBeat: number) => {
-      const clamped = Math.max(rangeStartBeat, Math.min(rangeEndBeat, rawBeat));
+    (rawBeat: number, minBeat: number, maxBeat: number) => {
+      const clamped = Math.max(minBeat, Math.min(maxBeat, rawBeat));
       const snapped =
-        rangeStartBeat + Math.round((clamped - rangeStartBeat) / snapStep) * snapStep;
-      return Math.max(
-        rangeStartBeat,
-        Math.min(rangeEndBeat, Number(snapped.toFixed(4))),
-      );
+        minBeat + Math.round((clamped - minBeat) / snapStep) * snapStep;
+      return Math.max(minBeat, Math.min(maxBeat, Number(snapped.toFixed(4))));
     },
-    [rangeEndBeat, rangeStartBeat, snapStep],
+    [snapStep],
   );
 
-  const evaluateAtBeat = useCallback(
-    (beat: number): number => {
-      if (points.length === 0) return 1;
-      if (points.length === 1) return points[0].volume;
-      if (beat <= points[0].beat) return points[0].volume;
-      const last = points[points.length - 1];
+  const evaluatePointsAtBeat = useCallback(
+    (pts: InternalPoint[], beat: number): number => {
+      if (pts.length === 0) return 1;
+      if (pts.length === 1) return pts[0].volume;
+      if (beat <= pts[0].beat) return pts[0].volume;
+      const last = pts[pts.length - 1];
       if (beat >= last.beat) return last.volume;
-      for (let i = 0; i < points.length - 1; i++) {
-        const a = points[i];
-        const b = points[i + 1];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
         if (beat >= a.beat && beat <= b.beat) {
           const d = b.beat - a.beat;
           if (d <= 0.0001) return b.volume;
@@ -364,7 +377,21 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
       }
       return last.volume;
     },
-    [points],
+    [],
+  );
+
+  const findSectionAtBeat = useCallback(
+    (beat: number): SectionRenderEntry | null => {
+      const matches = sectionEntries.filter(
+        (e) => beat >= e.startBeat - 0.001 && beat <= e.endBeat + 0.001,
+      );
+      if (matches.length === 0) return null;
+      return (
+        matches.find((e) => e.section.id === focusedSectionId) ??
+        matches[matches.length - 1]
+      );
+    },
+    [focusedSectionId, sectionEntries],
   );
 
   const formatBeatPos = useCallback(
@@ -434,9 +461,115 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, GRAPH_HEIGHT);
 
-    // Base fill
     ctx.fillStyle = '#0B0F17';
     ctx.fillRect(0, 0, width, GRAPH_HEIGHT);
+
+    // Helper to draw one curve + gradient + control points for a range
+    const drawCurveAndPoints = (
+      pts: InternalPoint[],
+      startBeat: number,
+      endBeat: number,
+      color: string,
+      muted: boolean,
+      ownerId: string,
+      isFocused: boolean,
+    ) => {
+      const curvePts: Array<{ px: number; py: number }> = [];
+      if (pts.length === 0) {
+        const py = volToPy(1);
+        curvePts.push(
+          { px: beatToPx(startBeat), py },
+          { px: beatToPx(endBeat), py },
+        );
+      } else {
+        const first = pts[0];
+        const last = pts[pts.length - 1];
+        if (first.beat > startBeat + 0.0001) {
+          curvePts.push({ px: beatToPx(startBeat), py: volToPy(first.volume) });
+        }
+        for (const pt of pts) {
+          curvePts.push({ px: beatToPx(pt.beat), py: volToPy(pt.volume) });
+        }
+        if (last.beat < endBeat - 0.0001) {
+          curvePts.push({ px: beatToPx(endBeat), py: volToPy(last.volume) });
+        }
+      }
+
+      if (curvePts.length >= 2) {
+        const zeroY = volToPy(0);
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(curvePts[0].px, zeroY);
+        for (const cp of curvePts) {
+          ctx.lineTo(cp.px, cp.py);
+        }
+        ctx.lineTo(curvePts[curvePts.length - 1].px, zeroY);
+        ctx.closePath();
+        const grad = ctx.createLinearGradient(0, PAD_TOP, 0, PAD_TOP + plotH);
+        grad.addColorStop(0, isFocused ? `${color}54` : `${color}34`);
+        grad.addColorStop(1, `${color}08`);
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        ctx.strokeStyle = muted ? '#64748B' : color;
+        ctx.lineWidth = pts.length === 0 ? 1.5 : isFocused ? 2.5 : 2;
+        if (pts.length === 0) ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        curvePts.forEach((cp, idx) => {
+          if (idx === 0) ctx.moveTo(cp.px, cp.py);
+          else ctx.lineTo(cp.px, cp.py);
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      for (const pt of pts) {
+        const px = beatToPx(pt.beat);
+        if (px < -18 || px > width + 18) continue;
+        const py = volToPy(pt.volume);
+        const isSelected =
+          selectedPointRef?.tab === activeTab &&
+          selectedPointRef.ownerId === ownerId &&
+          selectedPointRef.pointId === pt.id;
+        const isHovered =
+          hoverInfo?.hoveredPointId === pt.id &&
+          hoverInfo?.hoveredOwnerId === ownerId;
+
+        if (isSelected || isHovered) {
+          ctx.beginPath();
+          ctx.arc(px, py, 9.5, 0, Math.PI * 2);
+          ctx.fillStyle = `${color}33`;
+          ctx.fill();
+        }
+
+        ctx.beginPath();
+        ctx.arc(px, py, isSelected ? 6 : 5, 0, Math.PI * 2);
+        ctx.fillStyle = isSelected ? '#FFFFFF' : color;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#090C12';
+        ctx.stroke();
+
+        if (isSelected || isHovered) {
+          const label = `${Math.round(pt.volume * 100)}%`;
+          ctx.font = '700 10px "JetBrains Mono", monospace';
+          const tw = ctx.measureText(label).width + 10;
+          const bx = Math.max(2, Math.min(width - tw - 2, px - tw / 2));
+          const by = py < PAD_TOP + 22 ? py + 11 : py - 21;
+          ctx.fillStyle = 'rgba(11, 14, 20, 0.92)';
+          ctx.beginPath();
+          ctx.roundRect(bx, by, tw, 16, 4);
+          ctx.fill();
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = '#F8FAFC';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, bx + tw / 2, by + 8);
+        }
+      }
+    };
 
     // Vertical Bar & Beat Gridlines synced with Note Graph
     const firstBeat = Math.max(0, Math.floor(scrollX / beatWidth));
@@ -496,38 +629,139 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
       ctx.restore();
     }
 
-    // Out-of-section dimming when editing a Section's volume curve
-    if (isSectionTarget) {
-      const secStartX = beatToPx(rangeStartBeat);
-      const secEndX = beatToPx(rangeEndBeat);
-      ctx.fillStyle = 'rgba(4, 7, 13, 0.62)';
-      if (secStartX > 0) {
-        ctx.fillRect(0, PAD_TOP, Math.min(width, secStartX), plotH);
+    if (activeTab === 'section') {
+      // Dim areas outside any section so each section volume curve aligns directly under its section
+      const coveredIntervals = sectionEntries
+        .map((e) => [e.startBeat, e.endBeat] as [number, number])
+        .sort((a, b) => a[0] - b[0]);
+      const merged: Array<[number, number]> = [];
+      for (const iv of coveredIntervals) {
+        if (merged.length === 0 || iv[0] > merged[merged.length - 1][1]) {
+          merged.push([iv[0], iv[1]]);
+        } else {
+          merged[merged.length - 1][1] = Math.max(
+            merged[merged.length - 1][1],
+            iv[1],
+          );
+        }
       }
-      if (secEndX < width) {
-        ctx.fillRect(Math.max(0, secEndX), PAD_TOP, width - Math.max(0, secEndX), plotH);
+      ctx.fillStyle = 'rgba(4, 7, 13, 0.58)';
+      let cursorBeat = 0;
+      for (const [sB, eB] of merged) {
+        if (sB > cursorBeat) {
+          const x1 = beatToPx(cursorBeat);
+          const x2 = beatToPx(sB);
+          if (x2 > 0 && x1 < width) {
+            ctx.fillRect(
+              Math.max(0, x1),
+              PAD_TOP,
+              Math.min(width, x2) - Math.max(0, x1),
+              plotH,
+            );
+          }
+        }
+        cursorBeat = Math.max(cursorBeat, eB);
       }
-      ctx.strokeStyle = accentColor;
-      ctx.lineWidth = 1.5;
-      if (secStartX >= 0 && secStartX <= width) {
-        ctx.beginPath();
-        ctx.moveTo(secStartX, PAD_TOP);
-        ctx.lineTo(secStartX, PAD_TOP + plotH);
-        ctx.stroke();
+      if (cursorBeat < totalBeats) {
+        const x1 = beatToPx(cursorBeat);
+        const x2 = beatToPx(totalBeats);
+        if (x2 > 0 && x1 < width) {
+          ctx.fillRect(
+            Math.max(0, x1),
+            PAD_TOP,
+            Math.min(width, x2) - Math.max(0, x1),
+            plotH,
+          );
+        }
       }
-      if (secEndX >= 0 && secEndX <= width) {
-        ctx.beginPath();
-        ctx.moveTo(secEndX, PAD_TOP);
-        ctx.lineTo(secEndX, PAD_TOP + plotH);
-        ctx.stroke();
+
+      // Render each section's header band, boundaries, and curve directly under its bars
+      for (const entry of sectionEntries) {
+        const sx1 = beatToPx(entry.startBeat);
+        const sx2 = beatToPx(entry.endBeat);
+        if (sx2 < -20 || sx1 > width + 20) continue;
+
+        const isFocused = entry.section.id === focusedSectionEntry?.section.id;
+        const drawX = Math.max(0, sx1);
+        const drawW = Math.min(width, sx2) - drawX;
+
+        if (drawW > 1) {
+          // Top strip matching section region under ruler
+          ctx.fillStyle = isFocused ? `${entry.color}2E` : `${entry.color}18`;
+          ctx.fillRect(drawX, 0, drawW, PAD_TOP - 1);
+          ctx.fillStyle = entry.muted ? '#64748B' : entry.color;
+          ctx.fillRect(drawX, 0, drawW, isFocused ? 2.5 : 1.5);
+
+          if (drawW > 26) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(drawX + 2, 0, drawW - 4, PAD_TOP);
+            ctx.clip();
+            ctx.fillStyle = isFocused ? '#F8FAFC' : '#CBD5E1';
+            ctx.font = `${isFocused ? '700' : '600'} 10px "Plus Jakarta Sans", sans-serif`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            const suffix = entry.locked
+              ? ' (Locked)'
+              : entry.muted
+                ? ' (Muted)'
+                : '';
+            ctx.fillText(`${entry.section.name}${suffix}`, drawX + 5, 8.5);
+            ctx.restore();
+          }
+        }
+
+        // Section boundary verticals
+        ctx.save();
+        ctx.strokeStyle = isFocused ? entry.color : `${entry.color}88`;
+        ctx.lineWidth = isFocused ? 1.5 : 1;
+        if (sx1 >= 0 && sx1 <= width) {
+          ctx.beginPath();
+          ctx.moveTo(sx1, 0);
+          ctx.lineTo(sx1, PAD_TOP + plotH);
+          ctx.stroke();
+        }
+        if (sx2 >= 0 && sx2 <= width) {
+          ctx.beginPath();
+          ctx.moveTo(sx2, 0);
+          ctx.lineTo(sx2, PAD_TOP + plotH);
+          ctx.stroke();
+        }
+        ctx.restore();
+
+        drawCurveAndPoints(
+          entry.points,
+          entry.startBeat,
+          entry.endBeat,
+          entry.color,
+          entry.muted,
+          entry.section.id,
+          isFocused,
+        );
       }
+    } else if (activeLayer) {
+      const layerColor = normalizeHexColor(activeLayer.color, '#F59E0B');
+      drawCurveAndPoints(
+        layerPoints,
+        0,
+        totalBeats,
+        layerColor,
+        Boolean(activeLayer.muted),
+        activeLayer.id,
+        true,
+      );
     }
 
     // Song end shade
     const songEndX = beatToPx(totalBeats);
     if (songEndX < width) {
       ctx.fillStyle = 'rgba(5, 7, 11, 0.72)';
-      ctx.fillRect(Math.max(0, songEndX), PAD_TOP, width - Math.max(0, songEndX), plotH);
+      ctx.fillRect(
+        Math.max(0, songEndX),
+        PAD_TOP,
+        width - Math.max(0, songEndX),
+        plotH,
+      );
     }
 
     // Point A-B isolation outside shade
@@ -536,57 +770,14 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
       const bX = beatToPx(Math.max(isolation.pointABeat, isolation.pointBBeat));
       ctx.fillStyle = 'rgba(4, 7, 13, 0.45)';
       if (aX > 0) ctx.fillRect(0, PAD_TOP, Math.min(width, aX), plotH);
-      if (bX < width) ctx.fillRect(Math.max(0, bX), PAD_TOP, width - Math.max(0, bX), plotH);
-    }
-
-    // Envelope Curve & Gradient Area
-    const curvePts: Array<{ px: number; py: number }> = [];
-    if (points.length === 0) {
-      const py = volToPy(1);
-      curvePts.push(
-        { px: beatToPx(rangeStartBeat), py },
-        { px: beatToPx(rangeEndBeat), py },
-      );
-    } else {
-      const first = points[0];
-      const last = points[points.length - 1];
-      if (first.beat > rangeStartBeat + 0.0001) {
-        curvePts.push({ px: beatToPx(rangeStartBeat), py: volToPy(first.volume) });
+      if (bX < width) {
+        ctx.fillRect(
+          Math.max(0, bX),
+          PAD_TOP,
+          width - Math.max(0, bX),
+          plotH,
+        );
       }
-      for (const pt of points) {
-        curvePts.push({ px: beatToPx(pt.beat), py: volToPy(pt.volume) });
-      }
-      if (last.beat < rangeEndBeat - 0.0001) {
-        curvePts.push({ px: beatToPx(rangeEndBeat), py: volToPy(last.volume) });
-      }
-    }
-
-    if (curvePts.length >= 2) {
-      const zeroY = volToPy(0);
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(curvePts[0].px, zeroY);
-      for (const cp of curvePts) {
-        ctx.lineTo(cp.px, cp.py);
-      }
-      ctx.lineTo(curvePts[curvePts.length - 1].px, zeroY);
-      ctx.closePath();
-      const grad = ctx.createLinearGradient(0, PAD_TOP, 0, PAD_TOP + plotH);
-      grad.addColorStop(0, `${accentColor}4A`);
-      grad.addColorStop(1, `${accentColor}08`);
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      ctx.strokeStyle = isTargetMuted ? '#64748B' : accentColor;
-      ctx.lineWidth = points.length === 0 ? 1.75 : 2.5;
-      if (points.length === 0) ctx.setLineDash([6, 4]);
-      ctx.beginPath();
-      curvePts.forEach((cp, idx) => {
-        if (idx === 0) ctx.moveTo(cp.px, cp.py);
-        else ctx.lineTo(cp.px, cp.py);
-      });
-      ctx.stroke();
-      ctx.restore();
     }
 
     // Playhead / Ruler vertical marker synced with Note Graph
@@ -600,91 +791,96 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
       ctx.lineTo(lineX, GRAPH_HEIGHT);
       ctx.stroke();
     }
-
-    // Control Points
-    for (const pt of points) {
-      const px = beatToPx(pt.beat);
-      if (px < -18 || px > width + 18) continue;
-      const py = volToPy(pt.volume);
-      const isSelected = pt.id === selectedPointId;
-      const isHovered = hoverInfo?.hoveredPointId === pt.id;
-
-      if (isSelected || isHovered) {
-        ctx.beginPath();
-        ctx.arc(px, py, 9.5, 0, Math.PI * 2);
-        ctx.fillStyle = `${accentColor}33`;
-        ctx.fill();
-      }
-
-      ctx.beginPath();
-      ctx.arc(px, py, isSelected ? 6 : 5, 0, Math.PI * 2);
-      ctx.fillStyle = isSelected ? '#FFFFFF' : accentColor;
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = '#090C12';
-      ctx.stroke();
-
-      if (isSelected || isHovered) {
-        const label = `${Math.round(pt.volume * 100)}%`;
-        ctx.font = '700 10px "JetBrains Mono", monospace';
-        const tw = ctx.measureText(label).width + 10;
-        const bx = Math.max(2, Math.min(width - tw - 2, px - tw / 2));
-        const by = py < PAD_TOP + 22 ? py + 11 : py - 21;
-        ctx.fillStyle = 'rgba(11, 14, 20, 0.92)';
-        ctx.beginPath();
-        ctx.roundRect(bx, by, tw, 16, 4);
-        ctx.fill();
-        ctx.strokeStyle = accentColor;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.fillStyle = '#F8FAFC';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(label, bx + tw / 2, by + 8);
-      }
-    }
   }, [
-    accentColor,
+    activeLayer,
+    activeTab,
     beatToPx,
     beatWidth,
     beatsPerBar,
     collapsed,
+    focusedSectionEntry,
     gridWidth,
     hoverInfo,
     isPlaying,
-    isSectionTarget,
-    isTargetMuted,
     isolation.enabled,
     isolation.pointABeat,
     isolation.pointBBeat,
+    layerPoints,
     playheadBeat,
     plotH,
-    points,
-    rangeEndBeat,
-    rangeStartBeat,
     rulerBeat,
     scrollX,
-    selectedPointId,
+    sectionEntries,
+    selectedPointRef,
     totalBeats,
     volToPy,
   ]);
 
-  const findPointAtCanvasPos = useCallback(
-    (cx: number, cy: number): InternalPoint | null => {
-      let best: InternalPoint | null = null;
+  const findPointHit = useCallback(
+    (
+      cx: number,
+      cy: number,
+    ): { ownerId: string; point: InternalPoint; locked: boolean } | null => {
+      if (activeTab === 'layers') {
+        if (!activeLayer) return null;
+        let best: InternalPoint | null = null;
+        let bestDist = 14;
+        for (const pt of layerPoints) {
+          const d = Math.hypot(cx - beatToPx(pt.beat), cy - volToPy(pt.volume));
+          if (d <= bestDist) {
+            bestDist = d;
+            best = pt;
+          }
+        }
+        return best
+          ? {
+              ownerId: activeLayer.id,
+              point: best,
+              locked: Boolean(activeLayer.locked),
+            }
+          : null;
+      }
+
+      // In Section tab, prioritize focused section if overlapping, else search all sections
+      const orderedEntries = focusedSectionEntry
+        ? [
+            ...sectionEntries.filter(
+              (e) => e.section.id !== focusedSectionEntry.section.id,
+            ),
+            focusedSectionEntry,
+          ]
+        : sectionEntries;
+
+      let bestMatch: {
+        ownerId: string;
+        point: InternalPoint;
+        locked: boolean;
+      } | null = null;
       let bestDist = 14;
-      for (const pt of points) {
-        const px = beatToPx(pt.beat);
-        const py = volToPy(pt.volume);
-        const d = Math.hypot(cx - px, cy - py);
-        if (d <= bestDist) {
-          bestDist = d;
-          best = pt;
+      for (const entry of orderedEntries) {
+        for (const pt of entry.points) {
+          const d = Math.hypot(cx - beatToPx(pt.beat), cy - volToPy(pt.volume));
+          if (d <= bestDist) {
+            bestDist = d;
+            bestMatch = {
+              ownerId: entry.section.id,
+              point: pt,
+              locked: entry.locked,
+            };
+          }
         }
       }
-      return best;
+      return bestMatch;
     },
-    [beatToPx, points, volToPy],
+    [
+      activeLayer,
+      activeTab,
+      beatToPx,
+      focusedSectionEntry,
+      layerPoints,
+      sectionEntries,
+      volToPy,
+    ],
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -711,38 +907,122 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
       return;
     }
 
-    if (isTargetLocked) return;
+    const rawBeat = pxToBeat(cx);
 
     // Right-click deletes point in Select / Add modes
     if (e.button === 2) {
-      const hit = findPointAtCanvasPos(cx, cy);
+      const hit = findPointHit(cx, cy);
       if (hit) {
-        commitPoints(points.filter((p) => p.id !== hit.id));
-        if (selectedPointId === hit.id) setSelectedPointId(null);
+        if (activeTab === 'section') setFocusedSectionId(hit.ownerId);
+        if (!hit.locked) {
+          if (activeTab === 'layers' && activeLayer) {
+            commitLayerPoints(
+              activeLayer,
+              layerPoints.filter((p) => p.id !== hit.point.id),
+            );
+          } else {
+            const entry = sectionEntries.find((s) => s.section.id === hit.ownerId);
+            if (entry) {
+              commitSectionPoints(
+                entry,
+                entry.points.filter((p) => p.id !== hit.point.id),
+              );
+            }
+          }
+          if (selectedPointRef?.pointId === hit.point.id) {
+            setSelectedPointRef(null);
+          }
+        }
       }
       return;
     }
 
-    const hit = findPointAtCanvasPos(cx, cy);
+    const hit = findPointHit(cx, cy);
     if (hit) {
-      canvas.setPointerCapture(e.pointerId);
-      setSelectedPointId(hit.id);
-      dragRef.current = { kind: 'point', pointId: hit.id };
+      if (activeTab === 'section') {
+        setFocusedSectionId(hit.ownerId);
+      }
+      setSelectedPointRef({
+        tab: activeTab,
+        ownerId: hit.ownerId,
+        pointId: hit.point.id,
+      });
+      if (!hit.locked) {
+        canvas.setPointerCapture(e.pointerId);
+        dragRef.current = {
+          kind: 'point',
+          tab: activeTab,
+          ownerId: hit.ownerId,
+          pointId: hit.point.id,
+        };
+      }
       return;
     }
 
     if (tool === 'select') {
-      setSelectedPointId(null);
+      setSelectedPointRef(null);
+      if (activeTab === 'section') {
+        const secAtBeat = findSectionAtBeat(rawBeat);
+        if (secAtBeat) setFocusedSectionId(secAtBeat.section.id);
+      }
       return;
     }
 
     // Add Point tool
-    const rawBeat = pxToBeat(cx);
-    if (rawBeat < rangeStartBeat - 0.1 || rawBeat > rangeEndBeat + 0.1) {
+    if (activeTab === 'layers') {
+      if (!activeLayer || activeLayer.locked) return;
+      if (rawBeat < -0.1 || rawBeat > totalBeats + 0.1) return;
+
+      const newBeat = snapBeatInRange(rawBeat, 0, totalBeats);
+      const newVol = pyToVol(cy);
+      const newPt: InternalPoint = {
+        id: makeId('vp'),
+        beat: newBeat,
+        volume: newVol,
+      };
+
+      let next: InternalPoint[];
+      if (layerPoints.length === 0) {
+        const seeded: InternalPoint[] = [];
+        if (newBeat > 0.05) {
+          seeded.push({ id: makeId('vp'), beat: 0, volume: 1 });
+        }
+        seeded.push(newPt);
+        if (newBeat < totalBeats - 0.05) {
+          seeded.push({ id: makeId('vp'), beat: totalBeats, volume: 1 });
+        }
+        next = seeded;
+      } else {
+        next = [...layerPoints, newPt].sort((a, b) => a.beat - b.beat);
+      }
+
+      canvas.setPointerCapture(e.pointerId);
+      commitLayerPoints(activeLayer, next);
+      setSelectedPointRef({
+        tab: 'layers',
+        ownerId: activeLayer.id,
+        pointId: newPt.id,
+      });
+      dragRef.current = {
+        kind: 'point',
+        tab: 'layers',
+        ownerId: activeLayer.id,
+        pointId: newPt.id,
+      };
       return;
     }
 
-    const newBeat = snapBeatInRange(rawBeat);
+    // Add Point inside the Section where the beat belongs
+    const targetEntry = findSectionAtBeat(rawBeat);
+    if (!targetEntry) return;
+    setFocusedSectionId(targetEntry.section.id);
+    if (targetEntry.locked) return;
+
+    const newBeat = snapBeatInRange(
+      rawBeat,
+      targetEntry.startBeat,
+      targetEntry.endBeat,
+    );
     const newVol = pyToVol(cy);
     const newPt: InternalPoint = {
       id: makeId('vp'),
@@ -751,24 +1031,41 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
     };
 
     let next: InternalPoint[];
-    if (points.length === 0) {
+    if (targetEntry.points.length === 0) {
       const seeded: InternalPoint[] = [];
-      if (newBeat > rangeStartBeat + 0.05) {
-        seeded.push({ id: makeId('vp'), beat: rangeStartBeat, volume: 1 });
+      if (newBeat > targetEntry.startBeat + 0.05) {
+        seeded.push({
+          id: makeId('vp'),
+          beat: targetEntry.startBeat,
+          volume: 1,
+        });
       }
       seeded.push(newPt);
-      if (newBeat < rangeEndBeat - 0.05) {
-        seeded.push({ id: makeId('vp'), beat: rangeEndBeat, volume: 1 });
+      if (newBeat < targetEntry.endBeat - 0.05) {
+        seeded.push({
+          id: makeId('vp'),
+          beat: targetEntry.endBeat,
+          volume: 1,
+        });
       }
       next = seeded;
     } else {
-      next = [...points, newPt].sort((a, b) => a.beat - b.beat);
+      next = [...targetEntry.points, newPt].sort((a, b) => a.beat - b.beat);
     }
 
     canvas.setPointerCapture(e.pointerId);
-    commitPoints(next);
-    setSelectedPointId(newPt.id);
-    dragRef.current = { kind: 'point', pointId: newPt.id };
+    commitSectionPoints(targetEntry, next);
+    setSelectedPointRef({
+      tab: 'section',
+      ownerId: targetEntry.section.id,
+      pointId: newPt.id,
+    });
+    dragRef.current = {
+      kind: 'point',
+      tab: 'section',
+      ownerId: targetEntry.section.id,
+      pointId: newPt.id,
+    };
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -782,25 +1079,69 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
       return;
     }
 
-    if (dragRef.current?.kind === 'point' && !isTargetLocked) {
-      const snappedBeat = snapBeatInRange(pxToBeat(cx));
+    if (dragRef.current?.kind === 'point') {
+      const drag = dragRef.current;
       const nextVol = pyToVol(cy);
-      const pid = dragRef.current.pointId;
-      const updated = points.map((p) =>
-        p.id === pid ? { ...p, beat: snappedBeat, volume: nextVol } : p,
-      );
-      commitPoints(updated);
-      setHoverInfo({ beat: snappedBeat, volume: nextVol, hoveredPointId: pid });
+      if (drag.tab === 'layers' && activeLayer && !activeLayer.locked) {
+        const snappedBeat = snapBeatInRange(pxToBeat(cx), 0, totalBeats);
+        const updated = layerPoints.map((p) =>
+          p.id === drag.pointId ? { ...p, beat: snappedBeat, volume: nextVol } : p,
+        );
+        commitLayerPoints(activeLayer, updated);
+        setHoverInfo({
+          beat: snappedBeat,
+          volume: nextVol,
+          hoveredPointId: drag.pointId,
+          hoveredOwnerId: activeLayer.id,
+        });
+      } else if (drag.tab === 'section') {
+        const entry = sectionEntries.find((s) => s.section.id === drag.ownerId);
+        if (entry && !entry.locked) {
+          const snappedBeat = snapBeatInRange(
+            pxToBeat(cx),
+            entry.startBeat,
+            entry.endBeat,
+          );
+          const updated = entry.points.map((p) =>
+            p.id === drag.pointId
+              ? { ...p, beat: snappedBeat, volume: nextVol }
+              : p,
+          );
+          commitSectionPoints(entry, updated);
+          setHoverInfo({
+            beat: snappedBeat,
+            volume: nextVol,
+            hoveredPointId: drag.pointId,
+            hoveredOwnerId: entry.section.id,
+          });
+        }
+      }
       return;
     }
 
-    const hit = findPointAtCanvasPos(cx, cy);
+    const hit = findPointHit(cx, cy);
     const beat = pxToBeat(cx);
-    setHoverInfo({
-      beat,
-      volume: hit ? hit.volume : evaluateAtBeat(beat),
-      hoveredPointId: hit?.id ?? null,
-    });
+    if (activeTab === 'layers') {
+      setHoverInfo({
+        beat,
+        volume: hit ? hit.point.volume : evaluatePointsAtBeat(layerPoints, beat),
+        hoveredPointId: hit?.point.id ?? null,
+        hoveredOwnerId: hit?.ownerId ?? null,
+      });
+    } else {
+      const secAtBeat = findSectionAtBeat(beat);
+      setHoverInfo({
+        beat,
+        volume: hit
+          ? hit.point.volume
+          : secAtBeat
+            ? evaluatePointsAtBeat(secAtBeat.points, beat)
+            : 1,
+        hoveredPointId: hit?.point.id ?? null,
+        hoveredOwnerId: hit?.ownerId ?? null,
+        outsideSection: !hit && !secAtBeat,
+      });
+    }
   };
 
   const handlePointerUp = () => {
@@ -809,14 +1150,28 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (isTargetLocked || (tool !== 'add' && tool !== 'select')) return;
+    if (tool !== 'add' && tool !== 'select') return;
     const rect = e.currentTarget.getBoundingClientRect();
     const cx = e.clientX - rect.left;
     const cy = e.clientY - rect.top;
-    const hit = findPointAtCanvasPos(cx, cy);
-    if (hit) {
-      commitPoints(points.filter((p) => p.id !== hit.id));
-      if (selectedPointId === hit.id) setSelectedPointId(null);
+    const hit = findPointHit(cx, cy);
+    if (!hit || hit.locked) return;
+    if (activeTab === 'layers' && activeLayer) {
+      commitLayerPoints(
+        activeLayer,
+        layerPoints.filter((p) => p.id !== hit.point.id),
+      );
+    } else {
+      const entry = sectionEntries.find((s) => s.section.id === hit.ownerId);
+      if (entry) {
+        commitSectionPoints(
+          entry,
+          entry.points.filter((p) => p.id !== hit.point.id),
+        );
+      }
+    }
+    if (selectedPointRef?.pointId === hit.point.id) {
+      setSelectedPointRef(null);
     }
   };
 
@@ -832,8 +1187,61 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
     onPanHorizontal(scrollX + delta);
   };
 
-  const selectedPoint = points.find((p) => p.id === selectedPointId) ?? null;
+  // Resolve current target metadata for controls bar (when expanded)
+  const isSectionTab = activeTab === 'section';
+  const currentTargetSection = isSectionTab ? focusedSectionEntry?.section ?? null : null;
+  const currentTargetLocked = isSectionTab
+    ? Boolean(focusedSectionEntry?.locked)
+    : Boolean(activeLayer?.locked);
+  const currentTargetMuted = isSectionTab
+    ? Boolean(focusedSectionEntry?.muted)
+    : Boolean(activeLayer?.muted);
+  const currentTargetColor = isSectionTab
+    ? focusedSectionEntry?.color ?? '#38BDF8'
+    : normalizeHexColor(activeLayer?.color ?? '#F59E0B', '#F59E0B');
+  const currentTargetPoints = isSectionTab
+    ? focusedSectionEntry?.points ?? []
+    : layerPoints;
+  const currentBaseVolume = isSectionTab
+    ? typeof currentTargetSection?.volume === 'number'
+      ? currentTargetSection.volume
+      : 1
+    : activeLayer?.volume ?? 0.85;
+
+  // Selected point lookup
+  const selectedPointInfo = useMemo(() => {
+    if (!selectedPointRef || selectedPointRef.tab !== activeTab) return null;
+    if (activeTab === 'layers') {
+      if (!activeLayer || selectedPointRef.ownerId !== activeLayer.id) return null;
+      const pt = layerPoints.find((p) => p.id === selectedPointRef.pointId);
+      return pt
+        ? {
+            point: pt,
+            locked: Boolean(activeLayer.locked),
+            layer: activeLayer,
+            entry: null as SectionRenderEntry | null,
+          }
+        : null;
+    }
+    const entry = sectionEntries.find(
+      (s) => s.section.id === selectedPointRef.ownerId,
+    );
+    if (!entry) return null;
+    const pt = entry.points.find((p) => p.id === selectedPointRef.pointId);
+    return pt
+      ? { point: pt, locked: entry.locked, layer: null as Layer | null, entry }
+      : null;
+  }, [activeLayer, activeTab, layerPoints, sectionEntries, selectedPointRef]);
+
   const activeToolMeta = TOOL_OPTIONS.find((t) => t.id === tool) ?? TOOL_OPTIONS[1];
+
+  const handleToggleCollapse = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      if (next) setToolMenuOpen(false);
+      return next;
+    });
+  };
 
   return (
     <section
@@ -842,376 +1250,323 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
     >
       {/* Controls Bar */}
       <div className="bg-[#131722] border-b border-white/[0.08] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {/* Target Selector Dropdown (Layers & Sections) */}
-          <div ref={targetMenuRef} className="relative">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* 2 Tabs: Layers Tab and Section Tab */}
+          <div
+            role="tablist"
+            aria-label="Volume Graph Mode"
+            className="flex items-center p-0.5 rounded-lg bg-[#0B0E14] border border-white/[0.08]"
+          >
             <button
               type="button"
-              aria-expanded={targetMenuOpen}
-              aria-haspopup="listbox"
-              onClick={() => {
-                setToolMenuOpen(false);
-                setTargetMenuOpen((o) => !o);
-              }}
-              className={`h-8 px-2.5 rounded-lg border text-xs flex items-center gap-2 transition-colors cursor-pointer ${
-                targetMenuOpen
-                  ? 'bg-amber-500/15 border-amber-400/55 text-amber-200'
-                  : 'bg-[#0B0E14] border-white/[0.1] text-slate-200 hover:border-white/25'
+              role="tab"
+              aria-selected={activeTab === 'layers'}
+              onClick={() => setActiveTab('layers')}
+              className={`h-7 px-2.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                activeTab === 'layers'
+                  ? 'bg-amber-500 text-slate-950 font-semibold shadow-sm'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
-              <span
-                className={`w-2.5 h-2.5 shrink-0 ${
-                  isSectionTarget ? 'rounded-sm' : 'rounded-full'
-                }`}
-                style={{ backgroundColor: accentColor }}
-              />
-              <span className="text-[10px] text-slate-400 shrink-0">
-                {isSectionTarget ? 'Section:' : 'Layer:'}
-              </span>
-              <span className="font-semibold max-w-[130px] truncate">
-                {isSectionTarget
-                  ? selectedSection.name
-                  : selectedLayer?.name ?? 'Select Target'}
-              </span>
-              {isSectionTarget && selectedSection && (
-                <span className="text-[10px] font-mono-tabular text-slate-400 hidden sm:inline">
-                  B{selectedSection.barFrom}–{selectedSection.barTo}
-                </span>
-              )}
-              {isTargetLocked && (
-                <SvgLock className="w-3 h-3 text-amber-400 shrink-0" />
-              )}
-              <SvgChevronDown
-                className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
-                  targetMenuOpen ? 'rotate-180 text-amber-300' : ''
-                }`}
-              />
+              Layers
             </button>
-
-            {targetMenuOpen && (
-              <div
-                role="listbox"
-                aria-label="Select Layer or Section for Volume Graph"
-                className="absolute left-0 bottom-full mb-1.5 w-[285px] sm:w-[310px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-1.5"
-              >
-                <div className="max-h-[280px] overflow-y-auto studio-scroll space-y-2">
-                  <div>
-                    <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-                      Layers ({layers.length})
-                    </div>
-                    <div className="space-y-0.5 mt-0.5">
-                      {layers.map((layer) => {
-                        const isSel =
-                          target.kind === 'layer' && target.id === layer.id;
-                        const pts = layer.volumeEnvelope?.length ?? 0;
-                        return (
-                          <button
-                            key={layer.id}
-                            type="button"
-                            role="option"
-                            aria-selected={isSel}
-                            onClick={() => {
-                              setTarget({ kind: 'layer', id: layer.id });
-                              setTargetMenuOpen(false);
-                            }}
-                            className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                              isSel
-                                ? 'bg-amber-500/20 text-amber-200 font-semibold'
-                                : 'text-slate-200 hover:bg-white/[0.06]'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <span
-                                className="w-2.5 h-2.5 rounded-full shrink-0"
-                                style={{ backgroundColor: layer.color }}
-                              />
-                              <span className="truncate">{layer.name}</span>
-                            </span>
-                            <span className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono-tabular">
-                              {pts > 0 && (
-                                <span className="text-amber-300">{pts}pt</span>
-                              )}
-                              {layer.locked && (
-                                <SvgLock className="w-3 h-3 text-amber-400" />
-                              )}
-                              <span className={layer.muted ? 'text-rose-300' : 'text-slate-400'}>
-                                {layer.muted ? 'Muted' : `${Math.round(layer.volume * 100)}%`}
-                              </span>
-                              {isSel && <SvgCheck className="w-3.5 h-3.5 text-amber-300" />}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="pt-1.5 border-t border-white/[0.07]">
-                    <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-                      Sections ({sections.length})
-                    </div>
-                    {sections.length === 0 ? (
-                      <div className="px-2.5 py-1.5 text-[11px] text-slate-500">
-                        No sections created yet
-                      </div>
-                    ) : (
-                      <div className="space-y-0.5 mt-0.5">
-                        {sections.map((sec) => {
-                          const isSel =
-                            target.kind === 'section' && target.id === sec.id;
-                          const secColor = normalizeHexColor(sec.color, '#38BDF8');
-                          const secVol = typeof sec.volume === 'number' ? sec.volume : 1;
-                          const pts = sec.volumeEnvelope?.length ?? 0;
-                          const muted = sec.enabled === false;
-                          return (
-                            <button
-                              key={sec.id}
-                              type="button"
-                              role="option"
-                              aria-selected={isSel}
-                              onClick={() => {
-                                setTarget({ kind: 'section', id: sec.id });
-                                setTargetMenuOpen(false);
-                              }}
-                              className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                                isSel
-                                  ? 'bg-sky-500/20 text-sky-200 font-semibold'
-                                  : 'text-slate-200 hover:bg-white/[0.06]'
-                              }`}
-                            >
-                              <span className="flex items-center gap-2 min-w-0">
-                                <span
-                                  className="w-2.5 h-2.5 rounded-sm shrink-0"
-                                  style={{ backgroundColor: secColor }}
-                                />
-                                <span className="truncate">{sec.name}</span>
-                                <span className="text-[10px] font-mono-tabular text-slate-400 shrink-0">
-                                  B{sec.barFrom}–{sec.barTo}
-                                </span>
-                              </span>
-                              <span className="flex items-center gap-1.5 shrink-0 text-[10px] font-mono-tabular">
-                                {pts > 0 && (
-                                  <span className="text-sky-300">{pts}pt</span>
-                                )}
-                                {sec.locked && (
-                                  <SvgLock className="w-3 h-3 text-amber-400" />
-                                )}
-                                <span className={muted ? 'text-rose-300' : 'text-slate-400'}>
-                                  {muted ? 'Muted' : `${Math.round(secVol * 100)}%`}
-                                </span>
-                                {isSel && <SvgCheck className="w-3.5 h-3.5 text-sky-300" />}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'section'}
+              onClick={() => setActiveTab('section')}
+              className={`h-7 px-2.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                activeTab === 'section'
+                  ? 'bg-sky-500 text-slate-950 font-semibold shadow-sm'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Section
+            </button>
           </div>
 
-          {/* Volume Graph Tool Dropdown Menu */}
-          <div ref={toolMenuRef} className="relative">
-            <button
-              type="button"
-              aria-expanded={toolMenuOpen}
-              aria-haspopup="listbox"
-              onClick={() => {
-                setTargetMenuOpen(false);
-                setToolMenuOpen((o) => !o);
-              }}
-              className={`h-8 px-2.5 rounded-lg border text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
-                toolMenuOpen
-                  ? 'bg-sky-500/15 border-sky-400/55 text-sky-200'
-                  : 'bg-[#0B0E14] border-white/[0.1] text-slate-200 hover:border-white/25'
-              }`}
-            >
-              {renderToolIcon(tool, 'w-3.5 h-3.5 text-amber-400 shrink-0')}
-              <span className="font-medium whitespace-nowrap">{activeToolMeta.label}</span>
-              <SvgChevronDown
-                className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
-                  toolMenuOpen ? 'rotate-180 text-sky-300' : ''
-                }`}
-              />
-            </button>
+          {/* Tool Selection Dropdown + Target Volume Slider (Hidden when collapsed) */}
+          {!collapsed && (
+            <>
+              {/* Volume Graph Tool Dropdown Menu */}
+              <div ref={toolMenuRef} className="relative">
+                <button
+                  type="button"
+                  aria-expanded={toolMenuOpen}
+                  aria-haspopup="listbox"
+                  onClick={() => setToolMenuOpen((o) => !o)}
+                  className={`h-8 px-2.5 rounded-lg border text-xs flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    toolMenuOpen
+                      ? 'bg-sky-500/15 border-sky-400/55 text-sky-200'
+                      : 'bg-[#0B0E14] border-white/[0.1] text-slate-200 hover:border-white/25'
+                  }`}
+                >
+                  {renderToolIcon(tool, 'w-3.5 h-3.5 text-amber-400 shrink-0')}
+                  <span className="font-medium whitespace-nowrap">
+                    {activeToolMeta.label}
+                  </span>
+                  <SvgChevronDown
+                    className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                      toolMenuOpen ? 'rotate-180 text-sky-300' : ''
+                    }`}
+                  />
+                </button>
 
-            {toolMenuOpen && (
-              <div
-                role="listbox"
-                aria-label="Volume Graph Editing Tool"
-                className="absolute left-0 bottom-full mb-1.5 w-[248px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-0.5"
-              >
-                <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
-                  Volume Graph Tool
-                </div>
-                {TOOL_OPTIONS.map((opt) => {
-                  const isSel = opt.id === tool;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="option"
-                      aria-selected={isSel}
-                      onClick={() => {
-                        setTool(opt.id);
-                        setToolMenuOpen(false);
-                      }}
-                      className={`w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                        isSel
-                          ? 'bg-amber-500/20 text-amber-200 font-semibold'
-                          : 'text-slate-200 hover:bg-white/[0.06]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        {renderToolIcon(
-                          opt.id,
-                          `w-3.5 h-3.5 shrink-0 ${isSel ? 'text-amber-300' : 'text-slate-400'}`,
-                        )}
-                        <span className="min-w-0">
-                          <span className="block truncate">{opt.label}</span>
-                          <span className="block text-[10px] font-normal text-slate-400 truncate">
-                            {opt.description}
+                {toolMenuOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Volume Graph Editing Tool"
+                    className="absolute left-0 bottom-full mb-1.5 w-[248px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-0.5"
+                  >
+                    <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                      Volume Graph Tool
+                    </div>
+                    {TOOL_OPTIONS.map((opt) => {
+                      const isSel = opt.id === tool;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="option"
+                          aria-selected={isSel}
+                          onClick={() => {
+                            setTool(opt.id);
+                            setToolMenuOpen(false);
+                          }}
+                          className={`w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                            isSel
+                              ? 'bg-amber-500/20 text-amber-200 font-semibold'
+                              : 'text-slate-200 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            {renderToolIcon(
+                              opt.id,
+                              `w-3.5 h-3.5 shrink-0 ${
+                                isSel ? 'text-amber-300' : 'text-slate-400'
+                              }`,
+                            )}
+                            <span className="min-w-0">
+                              <span className="block truncate">{opt.label}</span>
+                              <span className="block text-[10px] font-normal text-slate-400 truncate">
+                                {opt.description}
+                              </span>
+                            </span>
                           </span>
-                        </span>
-                      </span>
-                      {isSel && <SvgCheck className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Base Target Volume Slider & Mute */}
-          {(selectedLayer || selectedSection) && (
-            <div className="flex items-center gap-1.5 bg-[#0B0E14] px-2 h-8 rounded-lg border border-white/[0.07]">
-              <button
-                type="button"
-                disabled={isTargetLocked}
-                aria-label={isTargetMuted ? 'Unmute Target' : 'Mute Target'}
-                title={isTargetLocked ? 'Target is locked' : isTargetMuted ? 'Unmute' : 'Mute'}
-                onClick={() => {
-                  if (isSectionTarget && selectedSection) {
-                    onUpdateSection(selectedSection.id, { enabled: isTargetMuted });
-                  } else if (selectedLayer) {
-                    onUpdateLayer(selectedLayer.id, { muted: !isTargetMuted });
-                  }
-                }}
-                className={`p-1 rounded cursor-pointer disabled:opacity-40 ${
-                  isTargetMuted
-                    ? 'text-rose-400 hover:text-rose-300'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {isTargetMuted ? (
-                  <SvgMute className="w-3.5 h-3.5" />
-                ) : (
-                  <SvgVolume className="w-3.5 h-3.5" />
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
-              </button>
-              <input
-                type="range"
-                disabled={isTargetLocked}
-                min={0}
-                max={isSectionTarget ? 1.5 : 1.2}
-                step={0.01}
-                value={baseVolume}
-                aria-label="Target Base Volume"
-                onChange={(e) => {
-                  const v = parseFloat(e.target.value);
-                  if (isSectionTarget && selectedSection) {
-                    onUpdateSection(selectedSection.id, { volume: v });
-                  } else if (selectedLayer) {
-                    onUpdateLayer(selectedLayer.id, { volume: v });
-                  }
-                }}
-                className="studio-slider w-16 sm:w-20 disabled:opacity-45"
-              />
-              <span className="text-[11px] font-mono-tabular text-amber-300 w-9 text-right">
-                {Math.round(baseVolume * 100)}%
-              </span>
-            </div>
+              </div>
+
+              {/* Active Layer or Focused Section Base Volume Slider & Mute */}
+              {(isSectionTab ? currentTargetSection : activeLayer) ? (
+                <div className="flex items-center gap-1.5 bg-[#0B0E14] px-2 h-8 rounded-lg border border-white/[0.07]">
+                  <span
+                    className={`w-2 h-2 shrink-0 ${
+                      isSectionTab ? 'rounded-sm' : 'rounded-full'
+                    }`}
+                    style={{ backgroundColor: currentTargetColor }}
+                  />
+                  <span className="text-[11px] font-medium text-slate-300 max-w-[96px] truncate hidden sm:inline">
+                    {isSectionTab
+                      ? currentTargetSection?.name
+                      : activeLayer?.name}
+                  </span>
+                  {currentTargetLocked && (
+                    <SvgLock className="w-3 h-3 text-amber-400 shrink-0" />
+                  )}
+                  <button
+                    type="button"
+                    disabled={currentTargetLocked}
+                    aria-label={
+                      currentTargetMuted ? 'Unmute Target' : 'Mute Target'
+                    }
+                    title={
+                      currentTargetLocked
+                        ? 'Target is locked'
+                        : currentTargetMuted
+                          ? 'Unmute'
+                          : 'Mute'
+                    }
+                    onClick={() => {
+                      if (isSectionTab && currentTargetSection) {
+                        onUpdateSection(currentTargetSection.id, {
+                          enabled: currentTargetMuted,
+                        });
+                      } else if (activeLayer) {
+                        onUpdateLayer(activeLayer.id, {
+                          muted: !currentTargetMuted,
+                        });
+                      }
+                    }}
+                    className={`p-1 rounded cursor-pointer disabled:opacity-40 ${
+                      currentTargetMuted
+                        ? 'text-rose-400 hover:text-rose-300'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {currentTargetMuted ? (
+                      <SvgMute className="w-3.5 h-3.5" />
+                    ) : (
+                      <SvgVolume className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    disabled={currentTargetLocked}
+                    min={0}
+                    max={isSectionTab ? 1.5 : 1.2}
+                    step={0.01}
+                    value={currentBaseVolume}
+                    aria-label="Target Base Volume"
+                    onChange={(e) => {
+                      const v = parseFloat(e.target.value);
+                      if (isSectionTab && currentTargetSection) {
+                        onUpdateSection(currentTargetSection.id, { volume: v });
+                      } else if (activeLayer) {
+                        onUpdateLayer(activeLayer.id, { volume: v });
+                      }
+                    }}
+                    className="studio-slider w-16 sm:w-20 disabled:opacity-45"
+                  />
+                  <span className="text-[11px] font-mono-tabular text-amber-300 w-9 text-right">
+                    {Math.round(currentBaseVolume * 100)}%
+                  </span>
+                </div>
+              ) : (
+                isSectionTab && (
+                  <span className="text-[11px] text-slate-400 px-2">
+                    No sections created yet
+                  </span>
+                )
+              )}
+            </>
           )}
         </div>
 
-        {/* Right: Selected Node Controls / Live Readout / Reset & Collapse */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {selectedPoint && !isTargetLocked && (
-            <div className="flex items-center gap-1.5 bg-[#0B0E14] px-2 h-8 rounded-lg border border-white/[0.08] text-[11px]">
-              <span className="text-slate-400 font-mono-tabular">
-                {formatBeatPos(selectedPoint.beat)}
-              </span>
-              <input
-                type="number"
-                min={0}
-                max={150}
-                step={1}
-                value={Math.round(selectedPoint.volume * 100)}
-                aria-label="Selected Volume Point Percent"
-                onChange={(e) => {
-                  const pct = parseInt(e.target.value, 10);
-                  if (Number.isNaN(pct)) return;
-                  const vol = Math.max(0, Math.min(150, pct)) / 100;
-                  commitPoints(
-                    points.map((p) =>
-                      p.id === selectedPoint.id ? { ...p, volume: vol } : p,
-                    ),
-                  );
-                }}
-                className="w-12 h-6 px-1 rounded bg-[#1A202E] border border-white/[0.08] text-right font-mono-tabular text-amber-300"
-              />
-              <span className="text-slate-400">%</span>
-              <button
-                type="button"
-                title="Remove Selected Point"
-                aria-label="Remove Selected Point"
-                onClick={() => {
-                  commitPoints(points.filter((p) => p.id !== selectedPoint.id));
-                  setSelectedPointId(null);
-                }}
-                className="p-1 text-rose-400 hover:text-rose-300 cursor-pointer"
-              >
-                <SvgClear className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+        {/* Right: Selected Node Controls / Live Readout / Reset (Hidden when collapsed) & Collapse Toggle */}
+        <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+          {!collapsed && (
+            <>
+              {selectedPointInfo && !selectedPointInfo.locked && (
+                <div className="flex items-center gap-1.5 bg-[#0B0E14] px-2 h-8 rounded-lg border border-white/[0.08] text-[11px]">
+                  <span className="text-slate-400 font-mono-tabular">
+                    {formatBeatPos(selectedPointInfo.point.beat)}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={150}
+                    step={1}
+                    value={Math.round(selectedPointInfo.point.volume * 100)}
+                    aria-label="Selected Volume Point Percent"
+                    onChange={(e) => {
+                      const pct = parseInt(e.target.value, 10);
+                      if (Number.isNaN(pct)) return;
+                      const vol = Math.max(0, Math.min(150, pct)) / 100;
+                      if (selectedPointInfo.layer) {
+                        commitLayerPoints(
+                          selectedPointInfo.layer,
+                          layerPoints.map((p) =>
+                            p.id === selectedPointInfo.point.id
+                              ? { ...p, volume: vol }
+                              : p,
+                          ),
+                        );
+                      } else if (selectedPointInfo.entry) {
+                        commitSectionPoints(
+                          selectedPointInfo.entry,
+                          selectedPointInfo.entry.points.map((p) =>
+                            p.id === selectedPointInfo.point.id
+                              ? { ...p, volume: vol }
+                              : p,
+                          ),
+                        );
+                      }
+                    }}
+                    className="w-12 h-6 px-1 rounded bg-[#1A202E] border border-white/[0.08] text-right font-mono-tabular text-amber-300"
+                  />
+                  <span className="text-slate-400">%</span>
+                  <button
+                    type="button"
+                    title="Remove Selected Point"
+                    aria-label="Remove Selected Point"
+                    onClick={() => {
+                      if (selectedPointInfo.layer) {
+                        commitLayerPoints(
+                          selectedPointInfo.layer,
+                          layerPoints.filter(
+                            (p) => p.id !== selectedPointInfo.point.id,
+                          ),
+                        );
+                      } else if (selectedPointInfo.entry) {
+                        commitSectionPoints(
+                          selectedPointInfo.entry,
+                          selectedPointInfo.entry.points.filter(
+                            (p) => p.id !== selectedPointInfo.point.id,
+                          ),
+                        );
+                      }
+                      setSelectedPointRef(null);
+                    }}
+                    className="p-1 text-rose-400 hover:text-rose-300 cursor-pointer"
+                  >
+                    <SvgClear className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
 
-          {!selectedPoint && (
-            <span className="hidden md:inline text-[11px] font-mono-tabular text-slate-400 px-1">
-              {hoverInfo
-                ? `${formatBeatPos(hoverInfo.beat)} · ${Math.round(hoverInfo.volume * 100)}%`
-                : points.length === 0
-                  ? 'Flat 100%'
-                  : `${points.length} pts`}
-            </span>
-          )}
+              {!selectedPointInfo && (
+                <span className="hidden md:inline text-[11px] font-mono-tabular text-slate-400 px-1">
+                  {hoverInfo
+                    ? hoverInfo.outsideSection
+                      ? `${formatBeatPos(hoverInfo.beat)} · Outside section`
+                      : `${formatBeatPos(hoverInfo.beat)} · ${Math.round(hoverInfo.volume * 100)}%`
+                    : currentTargetPoints.length === 0
+                      ? 'Flat 100%'
+                      : `${currentTargetPoints.length} pts`}
+                </span>
+              )}
 
-          {points.length > 0 && !isTargetLocked && (
-            <button
-              type="button"
-              onClick={() => {
-                commitPoints([]);
-                setSelectedPointId(null);
-              }}
-              title="Reset Volume Curve to Flat 100%"
-              className="h-8 px-2 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-[11px] text-slate-300 cursor-pointer"
-            >
-              Reset
-            </button>
+              {currentTargetPoints.length > 0 && !currentTargetLocked && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isSectionTab && focusedSectionEntry) {
+                      commitSectionPoints(focusedSectionEntry, []);
+                    } else if (activeLayer) {
+                      commitLayerPoints(activeLayer, []);
+                    }
+                    setSelectedPointRef(null);
+                  }}
+                  title="Reset Volume Curve to Flat 100%"
+                  className="h-8 px-2 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-[11px] text-slate-300 cursor-pointer"
+                >
+                  Reset
+                </button>
+              )}
+            </>
           )}
 
           <button
             type="button"
-            onClick={() => setCollapsed((c) => !c)}
+            onClick={handleToggleCollapse}
             title={collapsed ? 'Expand Volume Graph' : 'Collapse Volume Graph'}
-            aria-label={collapsed ? 'Expand Volume Graph' : 'Collapse Volume Graph'}
+            aria-label={
+              collapsed ? 'Expand Volume Graph' : 'Collapse Volume Graph'
+            }
             className="h-8 px-2 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-slate-300 flex items-center gap-1 text-[11px] cursor-pointer"
           >
             <SvgChevronDown
-              className={`w-3.5 h-3.5 transition-transform ${collapsed ? 'rotate-180' : ''}`}
+              className={`w-3.5 h-3.5 transition-transform ${
+                collapsed ? 'rotate-180' : ''
+              }`}
             />
-            <span className="hidden sm:inline">{collapsed ? 'Show' : 'Hide'}</span>
+            <span className="hidden sm:inline">
+              {collapsed ? 'Show' : 'Hide'}
+            </span>
           </button>
         </div>
       </div>
@@ -1244,13 +1599,15 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
                   : 'cursor-grab'
                 : tool === 'zoom'
                   ? 'cursor-zoom-in'
-                  : isTargetLocked
-                    ? 'cursor-not-allowed opacity-75'
-                    : tool === 'select'
-                      ? hoverInfo?.hoveredPointId
-                        ? 'cursor-pointer'
-                        : 'cursor-default'
-                      : 'cursor-crosshair'
+                  : isSectionTab && hoverInfo?.outsideSection
+                    ? 'cursor-not-allowed'
+                    : currentTargetLocked && !hoverInfo?.hoveredPointId
+                      ? 'cursor-not-allowed opacity-75'
+                      : tool === 'select'
+                        ? hoverInfo?.hoveredPointId
+                          ? 'cursor-pointer'
+                          : 'cursor-default'
+                        : 'cursor-crosshair'
             }`}
           />
         </div>

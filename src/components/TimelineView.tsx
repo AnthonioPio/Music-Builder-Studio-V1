@@ -1646,117 +1646,32 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         ref={containerRef}
         className="flex-1 min-w-0 min-h-0 relative flex flex-col overflow-hidden"
       >
-        {/* Top Row: Corner Snap Control + Frozen Bar & Beat Indicator */}
-        <div className="flex shrink-0" style={{ height: RULER_HEIGHT }}>
-          {/* Top-Left Corner Control */}
-          <div
-            className="shrink-0 bg-[#131722] border-r border-b border-white/[0.1] flex flex-col items-center justify-center gap-0.5 px-1"
-            style={{ width: labelWidth, height: RULER_HEIGHT }}
-          >
-            <select
-              value={snapStep}
-              onChange={(e) => setSnapStep(parseFloat(e.target.value))}
-              aria-label="Grid Snap Resolution"
-              title="Grid Snap Resolution (1 Beat down to 1/32 Beat)"
-              className="w-full h-6 px-0.5 rounded bg-[#1A202E] hover:bg-[#232B3E] text-[10px] font-mono-tabular text-amber-300 border border-white/[0.08] text-center cursor-pointer focus:outline-none focus:border-amber-500"
-            >
-              {SNAP_STEPS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => onUpdateIsolation({ enabled: !isolation.enabled })}
-              title="Toggle Point A-B Isolation"
-              className={`w-full h-4 rounded text-[9px] font-mono-tabular flex items-center justify-center gap-0.5 cursor-pointer ${
-                isolation.enabled
-                  ? 'bg-sky-500/25 text-sky-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <SvgIsolation className="w-2.5 h-2.5" />
-              <span>A-B</span>
-            </button>
-          </div>
+        {/* Fixed Top Timeline Toolbar */}
+        <div className="shrink-0 bg-[#131722] border-b border-white/[0.1] px-2.5 py-1.5 z-30 flex flex-wrap items-center justify-between gap-2">
+          {/* Left: Resolution, Scaling Tool, Follow Ruler Tool, Isolation Tool */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="h-8 sm:h-9 px-2 rounded-lg bg-[#0B0E14] border border-white/[0.1] flex items-center gap-1.5">
+              <span className="text-[10px] font-semibold text-slate-400">Res</span>
+              <select
+                value={snapStep}
+                onChange={(e) => setSnapStep(parseFloat(e.target.value))}
+                aria-label="Note Resolution"
+                title="Note Resolution (1 Beat down to 1/32 Beat)"
+                className="bg-transparent text-xs font-mono-tabular font-semibold text-amber-300 cursor-pointer focus:outline-none"
+              >
+                {SNAP_STEPS.map((opt) => (
+                  <option key={opt.value} value={opt.value} className="bg-[#131722] text-slate-100">
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          {/* Frozen Top Beat & Bar Ruler Canvas */}
-          <canvas
-            ref={rulerCanvasRef}
-            onPointerDown={handleRulerPointerDown}
-            onPointerMove={handleRulerPointerMove}
-            onPointerUp={handleRulerPointerUp}
-            onPointerCancel={handleRulerPointerUp}
-            className="flex-1 min-w-0 h-full touch-canvas cursor-pointer block"
-          />
-        </div>
-
-        {/* Middle Row: Frozen Left Piano Keys + Main Note Graph Canvas */}
-        <div
-          ref={noteViewportRef}
-          className="flex-1 min-h-0 flex overflow-hidden relative"
-        >
-          {/* Frozen Left Note Labels */}
-          <canvas
-            ref={keysCanvasRef}
-            style={{ width: labelWidth }}
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              keysPressedRef.current = true;
-              auditionKeyFromY(e.clientY, e.currentTarget);
-            }}
-            onPointerMove={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect();
-              const y = e.clientY - rect.top;
-              const row = Math.max(0, Math.min(TOTAL_ROWS - 1, Math.floor((scrollY + y) / ROW_HEIGHT)));
-              setHoverCell((prev) => ({ ...prev, midi: MAX_MIDI - row }));
-              if (keysPressedRef.current) {
-                auditionKeyFromY(e.clientY, e.currentTarget);
-              }
-            }}
-            onPointerUp={() => {
-              keysPressedRef.current = false;
-              lastAuditionedKeyRef.current = null;
-            }}
-            onPointerLeave={() => {
-              keysPressedRef.current = false;
-              lastAuditionedKeyRef.current = null;
-              setHoverCell((prev) => ({ ...prev, midi: null }));
-            }}
-            onWheel={(e) => {
-              e.preventDefault();
-              const clamped = clampScroll(scrollX, scrollY + e.deltaY);
-              setScrollY(clamped.y);
-            }}
-            className="shrink-0 h-full touch-canvas cursor-pointer block"
-          />
-
-          {/* Main Interactive Note Graph Canvas */}
-          <canvas
-            ref={gridCanvasRef}
-            onPointerDown={handleGridPointerDown}
-            onPointerMove={handleGridPointerMove}
-            onPointerUp={handleGridPointerUp}
-            onPointerCancel={handleGridPointerUp}
-            onPointerLeave={() => setHoverCell({ midi: null, beat: null })}
-            onWheel={handleGridWheel}
-            className={`flex-1 min-w-0 h-full touch-canvas block ${
-              activeTool === 'pan'
-                ? 'cursor-grab active:cursor-grabbing'
-                : activeTool === 'erase'
-                  ? 'cursor-crosshair'
-                  : 'cursor-crosshair'
-            }`}
-          />
-
-          {/* Compact Scale/BPM, Follow Ruler, Active Layer & Inspector Toggle Overlay (Top Right of Grid) */}
-          <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setTimeScaleModalOpen(true)}
               title="Proportionally shrink or stretch all project notes & BPM"
-              className="h-9 px-2.5 rounded-lg backdrop-blur-md border bg-[#131722]/90 border-white/[0.1] text-slate-200 hover:text-white hover:border-amber-400/50 text-xs font-medium flex items-center gap-1.5 shadow-lg transition-colors cursor-pointer"
+              className="h-8 sm:h-9 px-2.5 rounded-lg border bg-[#0B0E14] border-white/[0.1] text-slate-200 hover:text-white hover:border-amber-400/50 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <SvgTimeScale className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span className="hidden sm:inline">Scale / BPM</span>
@@ -1771,18 +1686,36 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   ? 'Follow ruler during playback: On (F)'
                   : 'Follow ruler during playback: Off (F)'
               }
-              className={`h-9 px-2.5 rounded-lg backdrop-blur-md border text-xs font-medium flex items-center gap-1.5 shadow-lg transition-colors cursor-pointer ${
+              className={`h-8 sm:h-9 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
                 followPlayhead
                   ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                  : 'bg-[#131722]/90 border-white/[0.1] text-slate-300 hover:text-white'
+                  : 'bg-[#0B0E14] border-white/[0.1] text-slate-300 hover:text-white hover:border-white/25'
               }`}
             >
               <SvgFollowPlayhead className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Follow</span>
             </button>
 
+            <button
+              type="button"
+              onClick={() => onUpdateIsolation({ enabled: !isolation.enabled })}
+              aria-pressed={isolation.enabled}
+              title="Toggle Point A-B Isolation"
+              className={`h-8 sm:h-9 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
+                isolation.enabled
+                  ? 'bg-sky-500/20 border-sky-400/50 text-sky-300'
+                  : 'bg-[#0B0E14] border-white/[0.1] text-slate-300 hover:text-white hover:border-white/25'
+              }`}
+            >
+              <SvgIsolation className="w-3.5 h-3.5 shrink-0" />
+              <span>A-B</span>
+            </button>
+          </div>
+
+          {/* Right: Layer Select Dropdown (right-aligned before Tool Bar) + Tool Bar + Inspector */}
+          <div className="flex flex-wrap items-center justify-end gap-1.5 ml-auto max-w-full">
             {activeLayer && (
-              <div ref={layerMenuWrapRef} className="relative">
+              <div ref={layerMenuWrapRef} className="relative ml-auto">
                 <button
                   type="button"
                   aria-expanded={layerMenuOpen}
@@ -1793,12 +1726,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                       ? 'Select active layer (Currently Muted)'
                       : 'Select active layer'
                   }
-                  className={`h-9 px-2.5 rounded-lg backdrop-blur-md border text-xs flex items-center gap-2 shadow-lg cursor-pointer transition-colors ${
+                  className={`h-8 sm:h-9 px-2.5 rounded-lg border text-xs flex items-center gap-2 cursor-pointer transition-colors ${
                     layerMenuOpen
                       ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
                       : activeLayer.muted
-                        ? 'bg-[#1F242E]/95 border-slate-600/50 text-slate-400 hover:text-slate-200'
-                        : 'bg-[#131722]/90 border-white/[0.1] text-slate-200 hover:border-white/25'
+                        ? 'bg-[#1F242E] border-slate-600/50 text-slate-400 hover:text-slate-200'
+                        : 'bg-[#0B0E14] border-white/[0.1] text-slate-200 hover:border-white/25'
                   }`}
                 >
                   <span
@@ -1831,7 +1764,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   <div
                     role="listbox"
                     aria-label="Select Active Layer"
-                    className="absolute right-0 top-full mt-1.5 w-[276px] sm:w-[296px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-40 space-y-1"
+                    className="absolute right-0 top-full mt-1.5 w-[280px] max-w-[calc(100vw-16px)] sm:w-[296px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-1"
                   >
                     <div className="px-2 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       <span>Active Layer</span>
@@ -1948,38 +1881,126 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               </div>
             )}
 
+            <TimelineFloatingToolbar
+              activeTool={activeTool}
+              onChangeTool={setActiveTool}
+              selectSubMode={selectSubMode}
+              onChangeSelectSubMode={setSelectSubMode}
+              onSelectAll={handleSelectAll}
+              onZoomIn={() => handleZoom(1.25)}
+              onZoomOut={() => handleZoom(0.8)}
+              onCopy={handleCopy}
+              onPaste={handlePaste}
+              hasSelection={selectedIds.size > 0}
+              hasClipboard={clipboard.length > 0}
+              onDeleteSelected={handleDeleteSelected}
+              onUndo={onUndo}
+              onRedo={onRedo}
+              canUndo={canUndo}
+              canRedo={canRedo}
+            />
+
             {!inspectorOpen && (
               <button
                 type="button"
                 onClick={() => setInspectorOpen(true)}
                 title="Open Inspector Sidebar"
                 aria-label="Open Inspector Sidebar"
-                className="h-9 px-2.5 rounded-lg bg-[#131722]/90 backdrop-blur-md border border-white/[0.1] text-slate-200 hover:text-white flex items-center gap-1.5 text-xs font-medium shadow-lg cursor-pointer"
+                className="h-8 sm:h-9 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.1] text-slate-200 hover:text-white hover:border-white/25 flex items-center gap-1.5 text-xs font-medium cursor-pointer"
               >
                 <SvgInspector className="w-4 h-4 text-amber-400" />
                 <span className="hidden sm:inline">Inspector</span>
               </button>
             )}
           </div>
+        </div>
 
-          {/* Floating Bottom-Center Icon Toolbar */}
-          <TimelineFloatingToolbar
-            activeTool={activeTool}
-            onChangeTool={setActiveTool}
-            selectSubMode={selectSubMode}
-            onChangeSelectSubMode={setSelectSubMode}
-            onSelectAll={handleSelectAll}
-            onZoomIn={() => handleZoom(1.25)}
-            onZoomOut={() => handleZoom(0.8)}
-            onCopy={handleCopy}
-            onPaste={handlePaste}
-            hasSelection={selectedIds.size > 0}
-            hasClipboard={clipboard.length > 0}
-            onDeleteSelected={handleDeleteSelected}
-            onUndo={onUndo}
-            onRedo={onRedo}
-            canUndo={canUndo}
-            canRedo={canRedo}
+        {/* Top Row: Corner Header + Frozen Bar & Beat Indicator */}
+        <div className="flex shrink-0" style={{ height: RULER_HEIGHT }}>
+          {/* Top-Left Corner Header */}
+          <div
+            className="shrink-0 bg-[#131722] border-r border-b border-white/[0.1] flex flex-col overflow-hidden select-none"
+            style={{ width: labelWidth, height: RULER_HEIGHT }}
+          >
+            <div className="h-[16px] bg-[#0E121B] border-b border-white/[0.06] flex items-center justify-center">
+              <span className="text-[9px] font-semibold tracking-wider uppercase text-slate-500">
+                Sec
+              </span>
+            </div>
+            <div className="flex-1 flex items-center justify-center px-1">
+              <span className="text-[10px] font-mono-tabular font-semibold text-slate-400">
+                {hoverCell.midi !== null ? midiToNoteName(hoverCell.midi) : 'Pitch'}
+              </span>
+            </div>
+          </div>
+
+          {/* Frozen Top Beat & Bar Ruler Canvas */}
+          <canvas
+            ref={rulerCanvasRef}
+            onPointerDown={handleRulerPointerDown}
+            onPointerMove={handleRulerPointerMove}
+            onPointerUp={handleRulerPointerUp}
+            onPointerCancel={handleRulerPointerUp}
+            className="flex-1 min-w-0 h-full touch-canvas cursor-pointer block"
+          />
+        </div>
+
+        {/* Middle Row: Frozen Left Piano Keys + Main Note Graph Canvas */}
+        <div
+          ref={noteViewportRef}
+          className="flex-1 min-h-0 flex overflow-hidden relative"
+        >
+          {/* Frozen Left Note Labels */}
+          <canvas
+            ref={keysCanvasRef}
+            style={{ width: labelWidth }}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              keysPressedRef.current = true;
+              auditionKeyFromY(e.clientY, e.currentTarget);
+            }}
+            onPointerMove={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const y = e.clientY - rect.top;
+              const row = Math.max(0, Math.min(TOTAL_ROWS - 1, Math.floor((scrollY + y) / ROW_HEIGHT)));
+              setHoverCell((prev) => ({ ...prev, midi: MAX_MIDI - row }));
+              if (keysPressedRef.current) {
+                auditionKeyFromY(e.clientY, e.currentTarget);
+              }
+            }}
+            onPointerUp={() => {
+              keysPressedRef.current = false;
+              lastAuditionedKeyRef.current = null;
+            }}
+            onPointerLeave={() => {
+              keysPressedRef.current = false;
+              lastAuditionedKeyRef.current = null;
+              setHoverCell((prev) => ({ ...prev, midi: null }));
+            }}
+            onWheel={(e) => {
+              e.preventDefault();
+              const clamped = clampScroll(scrollX, scrollY + e.deltaY);
+              setScrollY(clamped.y);
+            }}
+            className="shrink-0 h-full touch-canvas cursor-pointer block"
+          />
+
+          {/* Main Interactive Note Graph Canvas */}
+          <canvas
+            ref={gridCanvasRef}
+            onPointerDown={handleGridPointerDown}
+            onPointerMove={handleGridPointerMove}
+            onPointerUp={handleGridPointerUp}
+            onPointerCancel={handleGridPointerUp}
+            onPointerLeave={() => setHoverCell({ midi: null, beat: null })}
+            onWheel={handleGridWheel}
+            className={`flex-1 min-w-0 h-full touch-canvas block ${
+              activeTool === 'pan'
+                ? 'cursor-grab active:cursor-grabbing'
+                : activeTool === 'erase'
+                  ? 'cursor-crosshair'
+                  : 'cursor-crosshair'
+            }`}
           />
         </div>
 

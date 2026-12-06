@@ -13,7 +13,7 @@ const STORAGE_KEY = 'cadence_studio_projects_v1';
 const ACTIVE_ID_KEY = 'cadence_studio_active_project_v1';
 const SAMPLE_SEED_KEY = 'cadence_studio_sample_ct_seeded_v1';
 const DEFAULT_BLANK_MIGRATION_KEY = 'cadence_studio_blank_default_v1';
-const SAMPLE_CT_V2_MIGRATION_KEY = 'cadence_studio_sample_ct_v2';
+const SAMPLE_CT_V3_MIGRATION_KEY = 'cadence_studio_sample_ct_v3';
 
 export function makeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
@@ -26,7 +26,7 @@ export function loadSavedProjects(): ProjectData[] {
       const blank = createInitialProject();
       saveAllProjects([blank], blank.id);
       localStorage.setItem(DEFAULT_BLANK_MIGRATION_KEY, '1');
-      localStorage.setItem(SAMPLE_CT_V2_MIGRATION_KEY, '1');
+      localStorage.setItem(SAMPLE_CT_V3_MIGRATION_KEY, '1');
       return [blank];
     }
     const parsed = JSON.parse(raw);
@@ -56,7 +56,7 @@ export function loadSavedProjects(): ProjectData[] {
         localStorage.setItem(DEFAULT_BLANK_MIGRATION_KEY, '1');
       }
 
-      if (localStorage.getItem(SAMPLE_CT_V2_MIGRATION_KEY) !== '1') {
+      if (localStorage.getItem(SAMPLE_CT_V3_MIGRATION_KEY) !== '1') {
         const existingSampleIdx = loaded.findIndex((p) => p.id === CHRONO_TRIGGER_SAMPLE.id);
         if (existingSampleIdx >= 0) {
           loaded = loaded.map((p, idx) =>
@@ -64,7 +64,7 @@ export function loadSavedProjects(): ProjectData[] {
           );
           didUpdate = true;
         }
-        localStorage.setItem(SAMPLE_CT_V2_MIGRATION_KEY, '1');
+        localStorage.setItem(SAMPLE_CT_V3_MIGRATION_KEY, '1');
       }
 
       const sampleIdx = loaded.findIndex(
@@ -93,6 +93,7 @@ export function loadSavedProjects(): ProjectData[] {
   saveAllProjects([blank], blank.id);
   try {
     localStorage.setItem(DEFAULT_BLANK_MIGRATION_KEY, '1');
+    localStorage.setItem(SAMPLE_CT_V3_MIGRATION_KEY, '1');
   } catch {
     // ignore storage errors
   }
