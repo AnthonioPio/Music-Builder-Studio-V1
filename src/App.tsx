@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio/AudioEngine';
+import { sampleEngine } from './audio/samples/sampleEngine';
 import { ClearConfirmModal } from './components/ClearConfirmModal';
 import { EffectsModal } from './components/EffectsModal';
 import { InstrumentsModal } from './components/InstrumentsModal';
@@ -123,6 +124,20 @@ export default function App() {
     saveAllProjects(projects, activeProjectId);
     audioEngine.updateLiveProject(project, loopEnabled);
   }, [projects, activeProjectId, project, loopEnabled]);
+
+  // Preload & cache active project SoundFont samples on device
+  const layerInstrumentsKey = useMemo(
+    () => project.layers.map((l) => l.instrumentId).join(','),
+    [project.layers],
+  );
+
+  useEffect(() => {
+    void audioEngine.preloadProjectSamples(projectRef.current);
+    const unsub = sampleEngine.subscribeMode(() => {
+      void audioEngine.preloadProjectSamples(projectRef.current);
+    });
+    return unsub;
+  }, [project.id, layerInstrumentsKey]);
 
   const updateProject = useCallback(
     (updater: (prev: ProjectData) => ProjectData) => {

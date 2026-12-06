@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { sampleEngine } from '../audio/samples/sampleEngine';
+import type { SoundEngineMode } from '../audio/samples/soundfontMap';
 import { EFFECTS, INSTRUMENT_CATEGORIES, INSTRUMENTS } from '../constants/audioCatalog';
 import type { CustomToneEffect, EffectId, InstrumentId, Layer } from '../types/music';
 import { SvgCheck, SvgClose, SvgEffects, SvgInstrument, SvgPlay } from './Icons';
@@ -16,6 +18,12 @@ interface InstrumentsModalProps {
   onAuditionNote: (midi: number, layerId: string) => void;
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return '0 MB';
+  const mb = bytes / (1024 * 1024);
+  return `${mb.toFixed(1)} MB`;
+}
+
 export const InstrumentsModal: React.FC<InstrumentsModalProps> = ({
   isOpen,
   onClose,
@@ -28,6 +36,28 @@ export const InstrumentsModal: React.FC<InstrumentsModalProps> = ({
   onApplyCustomEffectToLayer,
   onAuditionNote,
 }) => {
+  const [soundMode, setSoundMode] = useState<SoundEngineMode>(() => sampleEngine.getMode());
+  const [cacheBytes, setCacheBytes] = useState(0);
+  const [cachedCount, setCachedCount] = useState(0);
+  const [cachingProgress, setCachingProgress] = useState<{ done: number; total: number } | null>(
+    null,
+  );
+
+  const refreshCacheSummary = useCallback(async () => {
+    const summary = await sampleEngine.getCacheSummary();
+    setCacheBytes(summary.totalBytes);
+    setCachedCount(summary.instrumentCount);
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setSoundMode(sampleEngine.getMode());
+    void refreshCacheSummary();
+    return sampleEngine.subscribeMode((next) => {
+      setSoundMode(next);
+    });
+  }, [isOpen, refreshCacheSummary]);
+
   if (!isOpen) return null;
 
   const layer = layers.find((l) => l.id === targetLayerId) ?? layers[0];
@@ -37,6 +67,25 @@ export const InstrumentsModal: React.FC<InstrumentsModalProps> = ({
     layer.effectId === 'custom' && layer.customEffectId
       ? `custom:${layer.customEffectId}`
       : layer.effectId;
+
+  const handleCacheAll = async () => {
+    if (cachingProgress || soundMode === 'synth') return;
+    setCachingProgress({ done: 0, total: 21 });
+    try {
+      await sampleEngine.cacheAllInstruments(soundMode, (done, total) => {
+        setCachingProgress({ done, total });
+      });
+    } finally {
+      setCachingProgress(null);
+      await refreshCacheSummary();
+    }
+  };
+
+  const handleClearCache = async () => {
+    if (cachingProgress) return;
+    await sampleEngine.clearCache();
+    await refreshCacheSummary();
+  };
 
   return (
     <div
@@ -86,6 +135,60 @@ export const InstrumentsModal: React.FC<InstrumentsModalProps> = ({
             >
               <SvgClose className="w-4 h-4" />
             </button>
+          </div>
+        </div>
+
+        {/* Sound Source & On-Device Cache Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#0E131D] border-b border-white/[0.08] shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-medium text-slate-300">Sound Engine:</span>
+            <select
+              value={soundMode}
+              onChange={(e) => {
+                const next = e.target.value as SoundEngineMode;
+                sampleEngine.setMode(next);
+                setSoundMode(next);
+                window.setTimeout(() => {
+                  onAuditionNote(60, layer.id);
+                  void refreshCacheSummary();
+                }, 40);
+              }}
+              aria-label="Sound Engine Source"
+              className="h-8 px-2.5 rounded-lg bg-[#131722] border border-white/[0.1] text-xs text-slate-100 focus:outline-none"
+            >
+              <option value="StudioReal">Real Studio Recordings (Salamander &amp; Orchestra)</option>
+              <option value="FluidR3_GM">Orchestral SoundFont (FluidR3)</option>
+              <option value="MusyngKite">GM SoundFont (MusyngKite)</option>
+              <option value="synth">Built-in Synth (Oscillator)</option>
+            </select>
+          </div>
+
+          <div className="flex items-center gap-2 ml-auto">
+            {soundMode !== 'synth' && (
+              <button
+                type="button"
+                disabled={Boolean(cachingProgress)}
+                onClick={() => void handleCacheAll()}
+                className="h-8 px-2.5 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.1] text-xs font-medium text-amber-300 disabled:opacity-60 cursor-pointer"
+                title="Download and save all acoustic instrument samples into browser storage on your device for instant offline playback"
+              >
+                {cachingProgress
+                  ? `Caching ${cachingProgress.done}/${cachingProgress.total}...`
+                  : 'Save All Offline'}
+              </button>
+            )}
+
+            {cachedCount > 0 && (
+              <button
+                type="button"
+                disabled={Boolean(cachingProgress)}
+                onClick={() => void handleClearCache()}
+                className="h-8 px-2.5 rounded-lg bg-[#1A202E] hover:bg-rose-500/20 border border-white/[0.1] hover:border-rose-500/40 text-xs font-medium text-slate-300 hover:text-rose-300 disabled:opacity-60 cursor-pointer"
+                title={`Remove ${cachedCount} cached instrument packs (${formatBytes(cacheBytes)}) from this device`}
+              >
+                Clear Cache ({formatBytes(cacheBytes)})
+              </button>
+            )}
           </div>
         </div>
 
@@ -170,7 +273,10 @@ export const InstrumentsModal: React.FC<InstrumentsModalProps> = ({
                         type="button"
                         onClick={() => {
                           onSelectInstrument(layer.id, inst.id);
-                          window.setTimeout(() => onAuditionNote(60, layer.id), 25);
+                          window.setTimeout(() => {
+                            onAuditionNote(60, layer.id);
+                            void refreshCacheSummary();
+                          }, 25);
                         }}
                         className={`p-3 rounded-xl border text-left transition-colors flex items-start justify-between gap-2 cursor-pointer ${
                           isActive

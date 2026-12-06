@@ -1,4 +1,5 @@
 import type { InstrumentCategory, InstrumentDefinition, InstrumentId } from '../../types/music';
+import { sampleEngine } from '../samples/sampleEngine';
 import { midiToFreq } from '../shared/audioUtils';
 import type { InstrumentModule } from './types';
 
@@ -57,6 +58,21 @@ export function scheduleInstrumentNote(
   const freq = midiToFreq(midi);
   const vel = Math.max(0.05, Math.min(1, velocity));
   const safeDur = Math.max(0.04, durationSec);
+
+  if (
+    sampleEngine.scheduleSampledNote({
+      ctx,
+      destination,
+      instrumentId: mod.id,
+      midi,
+      startTime,
+      durationSec: safeDur,
+      velocity: vel,
+    })
+  ) {
+    return;
+  }
+
   mod.scheduleNote({
     ctx,
     destination,

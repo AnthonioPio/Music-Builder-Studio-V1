@@ -3,7 +3,7 @@ import type { ExportableSongJson } from '../types/music';
 export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
   "id": "proj_pb65p2j",
   "name": "Chrono Trigger OST - Arranged By: Anthonio D. Pio",
-  "bars": 38,
+  "bars": 39,
   "bpm": 80,
   "beatsPerBar": 4,
   "notes": [
@@ -3467,7 +3467,7 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
       "id": "n_zrfzcvi",
       "midi": 48,
       "startBeat": 150,
-      "duration": 4,
+      "duration": 6,
       "velocity": 0.85,
       "layerId": "layer_main"
     },
@@ -3475,7 +3475,7 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
       "id": "n_7wodevk",
       "midi": 52,
       "startBeat": 150,
-      "duration": 4,
+      "duration": 6,
       "velocity": 0.85,
       "layerId": "layer_main"
     },
@@ -3483,7 +3483,7 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
       "id": "n_j2okuw0",
       "midi": 55,
       "startBeat": 150,
-      "duration": 4,
+      "duration": 6,
       "velocity": 0.85,
       "layerId": "layer_main"
     },
@@ -3491,7 +3491,7 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
       "id": "n_uqwz77x",
       "midi": 60,
       "startBeat": 150,
-      "duration": 4,
+      "duration": 6,
       "velocity": 0.85,
       "layerId": "layer_main"
     },
@@ -5125,12 +5125,12 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
         },
         {
           "id": "vp_y98nkdx",
-          "beat": 150.5,
-          "volume": 0.996
+          "beat": 152,
+          "volume": 1
         },
         {
           "id": "vp_nau4i4f",
-          "beat": 151.5,
+          "beat": 155,
           "volume": 0
         }
       ]
@@ -5256,7 +5256,7 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
         }
       },
       "volume": 1,
-      "muted": true,
+      "muted": false,
       "hidden": false,
       "locked": false,
       "volumeEnvelope": [
@@ -5433,7 +5433,7 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
         }
       },
       "volume": 1,
-      "muted": true,
+      "muted": false,
       "hidden": false,
       "locked": false,
       "volumeEnvelope": [
@@ -5590,7 +5590,7 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
         }
       },
       "volume": 1,
-      "muted": true,
+      "muted": false,
       "hidden": false,
       "locked": false,
       "volumeEnvelope": [
@@ -5631,7 +5631,7 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
     {
       "id": "sec_intro",
       "name": "Intro",
-      "barFrom": 1,
+      "barFrom": 2,
       "barTo": 4,
       "color": "#38BDF8",
       "enabled": true,
@@ -5704,7 +5704,7 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
       "id": "sec_3m9zn2w",
       "name": "Outro",
       "barFrom": 37,
-      "barTo": 38,
+      "barTo": 39,
       "color": "#38BDF8",
       "enabled": true,
       "skip": false,
@@ -5718,7 +5718,7 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
     "pointABeat": 94,
     "pointBBeat": 152
   },
-  "masterVolume": 0.92,
+  "masterVolume": 0.85,
   "toneGraph": {
     "nodes": [
       {

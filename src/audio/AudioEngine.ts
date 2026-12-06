@@ -21,6 +21,7 @@ import {
 import { buildEffectChain } from './effects';
 import type { EffectChainResult } from './effects/types';
 import { scheduleInstrumentNote } from './instruments';
+import { sampleEngine } from './samples/sampleEngine';
 import { encodeWavFromAudioBuffer } from './wavEncoder';
 
 export type { EffectChainResult };
@@ -188,8 +189,13 @@ export class StudioAudioEngine {
   private activeGraphCleanups: Array<() => void> = [];
   private activeLayerInputs = new Map<string, AudioNode>();
   private lastLiveRoutingSignature = '';
+  private playSessionToken = 0;
   private onBeatUpdate: ((beat: number) => void) | null = null;
   private onPlaybackStop: ((resetBeat: number) => void) | null = null;
+
+  public async preloadProjectSamples(project: ProjectData): Promise<void> {
+    await sampleEngine.ensureProjectSamplesLoaded(project, this.ctx, { activeOnly: false });
+  }
 
   private getRoutingSignature(project: ProjectData): string {
     return JSON.stringify({
@@ -323,6 +329,10 @@ export class StudioAudioEngine {
   ): Promise<void> {
     if (this.isPausedForExport) return;
     const ctx = await this.ensureContext();
+    await Promise.race([
+      sampleEngine.ensureInstrumentLoaded(layer.instrumentId, ctx, [midi]),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+    ]);
     const now = ctx.currentTime + 0.005;
 
     const master = ctx.createGain();
@@ -391,6 +401,10 @@ export class StudioAudioEngine {
   ): Promise<void> {
     if (this.isPausedForExport) return;
     const ctx = await this.ensureContext();
+    await Promise.race([
+      sampleEngine.ensureInstrumentLoaded(instrumentId, ctx, [midi]),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+    ]);
     const now = ctx.currentTime + 0.005;
 
     const master = ctx.createGain();
@@ -425,6 +439,10 @@ export class StudioAudioEngine {
   ): Promise<void> {
     if (this.isPausedForExport) return;
     const ctx = await this.ensureContext();
+    await Promise.race([
+      sampleEngine.ensureInstrumentLoaded(instrumentId, ctx, [midi]),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+    ]);
     const now = ctx.currentTime + 0.005;
 
     const master = ctx.createGain();
@@ -492,6 +510,7 @@ export class StudioAudioEngine {
   ): Promise<void> {
     if (this.isPausedForExport) return;
     this.stopPlayback();
+    const token = ++this.playSessionToken;
 
     const { rangeStart, segments, totalPlayable } = this.computePlayableRange(project);
     const returnTarget = project.isolation.enabled ? rangeStart : startBeat;
@@ -511,6 +530,12 @@ export class StudioAudioEngine {
     }
 
     const ctx = await this.ensureContext();
+    await Promise.race([
+      sampleEngine.ensureProjectSamplesLoaded(project, ctx, { activeOnly: true }),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 5000)),
+    ]);
+    if (token !== this.playSessionToken || this.isPausedForExport) return;
+
     this.projectSnapshot = project;
     this.loopEnabled = loop;
     this.onBeatUpdate = onBeat;
@@ -591,6 +616,7 @@ export class StudioAudioEngine {
   }
 
   public stopPlayback(): void {
+    this.playSessionToken++;
     this.isPlaying = false;
     if (this.schedulerTimer !== null) {
       window.clearInterval(this.schedulerTimer);
@@ -1007,11 +1033,14 @@ export class StudioAudioEngine {
       const totalSamples = Math.ceil(durationSec * sampleRate);
 
       const offlineCtx = new OfflineAudioContext(2, totalSamples, sampleRate);
+      onProgress(20);
+      await sampleEngine.ensureProjectSamplesLoaded(project, offlineCtx, { activeOnly: true });
+
       const masterGain = offlineCtx.createGain();
       masterGain.gain.value = project.masterVolume;
       masterGain.connect(offlineCtx.destination);
 
-      onProgress(30);
+      onProgress(35);
 
       // Render only active layers (neither muted nor hidden)
       const activeLayers = project.layers.filter((l) => !l.muted && !l.hidden);
