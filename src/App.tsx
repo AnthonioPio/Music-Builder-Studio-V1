@@ -56,6 +56,7 @@ export default function App() {
 
   // Transport state
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [rulerBeat, setRulerBeat] = useState(0);
   const [playheadBeat, setPlayheadBeat] = useState(0);
@@ -132,12 +133,43 @@ export default function App() {
   );
 
   // Transport Handlers
+  const startPlaybackFromBeat = useCallback(
+    (startBeat: number, preservePrePlayReturn: boolean) => {
+      if (!preservePrePlayReturn) {
+        prePlayRulerBeatRef.current = startBeat;
+      }
+      setIsPaused(false);
+      setPlayheadBeat(startBeat);
+      setIsPlaying(true);
+
+      void audioEngine.startPlayback(
+        project,
+        startBeat,
+        loopEnabled,
+        (beat) => {
+          setPlayheadBeat(beat);
+        },
+        (endedReturnBeat) => {
+          setIsPlaying(false);
+          setIsPaused(false);
+          const returnTarget = project.isolation.enabled
+            ? endedReturnBeat
+            : prePlayRulerBeatRef.current;
+          setRulerBeat(returnTarget);
+          setPlayheadBeat(returnTarget);
+        },
+      );
+    },
+    [loopEnabled, project],
+  );
+
   const handleTogglePlayStop = useCallback(() => {
     if (wavStatus === 'rendering') return;
 
     if (isPlaying) {
       audioEngine.stopPlayback();
       setIsPlaying(false);
+      setIsPaused(false);
       const returnBeat = project.isolation.enabled
         ? Math.min(project.isolation.pointABeat, project.isolation.pointBBeat)
         : prePlayRulerBeatRef.current;
@@ -146,33 +178,49 @@ export default function App() {
       return;
     }
 
+    if (isPaused) {
+      const isoStart = Math.min(project.isolation.pointABeat, project.isolation.pointBBeat);
+      const isoEnd = Math.max(project.isolation.pointABeat, project.isolation.pointBBeat);
+      const canResumeHere =
+        !project.isolation.enabled ||
+        (rulerBeat >= isoStart - 0.001 && rulerBeat < isoEnd - 0.001);
+      startPlaybackFromBeat(canResumeHere ? rulerBeat : isoStart, true);
+      return;
+    }
+
     const startBeat = project.isolation.enabled
       ? Math.min(project.isolation.pointABeat, project.isolation.pointBBeat)
       : rulerBeat;
-    prePlayRulerBeatRef.current = startBeat;
-    setPlayheadBeat(startBeat);
-    setIsPlaying(true);
+    startPlaybackFromBeat(startBeat, false);
+  }, [isPaused, isPlaying, project.isolation, rulerBeat, startPlaybackFromBeat, wavStatus]);
 
-    void audioEngine.startPlayback(
-      project,
-      startBeat,
-      loopEnabled,
-      (beat) => {
-        setPlayheadBeat(beat);
-      },
-      (endedReturnBeat) => {
-        setIsPlaying(false);
-        setRulerBeat(endedReturnBeat);
-        setPlayheadBeat(endedReturnBeat);
-      },
-    );
-  }, [isPlaying, loopEnabled, project, rulerBeat, wavStatus]);
+  const handleTogglePause = useCallback(() => {
+    if (wavStatus === 'rendering') return;
+
+    if (isPlaying) {
+      audioEngine.stopPlayback();
+      setIsPlaying(false);
+      setIsPaused(true);
+      setRulerBeat(playheadBeat);
+      return;
+    }
+
+    if (isPaused) {
+      const isoStart = Math.min(project.isolation.pointABeat, project.isolation.pointBBeat);
+      const isoEnd = Math.max(project.isolation.pointABeat, project.isolation.pointBBeat);
+      const canResumeHere =
+        !project.isolation.enabled ||
+        (rulerBeat >= isoStart - 0.001 && rulerBeat < isoEnd - 0.001);
+      startPlaybackFromBeat(canResumeHere ? rulerBeat : isoStart, true);
+    }
+  }, [isPaused, isPlaying, playheadBeat, project.isolation, rulerBeat, startPlaybackFromBeat, wavStatus]);
 
   const handleReturn = useCallback(() => {
     const targetBeat = project.isolation.enabled
       ? Math.min(project.isolation.pointABeat, project.isolation.pointBBeat)
       : 0;
     prePlayRulerBeatRef.current = targetBeat;
+    setIsPaused(false);
     setRulerBeat(targetBeat);
     setPlayheadBeat(targetBeat);
     if (isPlaying) {
@@ -193,6 +241,7 @@ export default function App() {
       const clamped = Math.max(0, Math.min(project.bars * project.beatsPerBar, beat));
       setRulerBeat(clamped);
       if (!isPlaying) {
+        setIsPaused(false);
         setPlayheadBeat(clamped);
         prePlayRulerBeatRef.current = clamped;
       } else {
@@ -727,6 +776,9 @@ export default function App() {
           }
           return [normalized, ...prev];
         });
+        audioEngine.stopPlayback();
+        setIsPlaying(false);
+        setIsPaused(false);
         setActiveProjectId(normalized.id);
         setActiveLayerId(normalized.layers[0]?.id ?? 'layer_main');
         setRulerBeat(0);
@@ -743,6 +795,7 @@ export default function App() {
   const handleExportWav = useCallback(async () => {
     audioEngine.stopPlayback();
     setIsPlaying(false);
+    setIsPaused(false);
     setEffectsOpen(false);
     setInstrumentsOpen(false);
     setJsonOpen(false);
@@ -783,6 +836,7 @@ export default function App() {
   const handleCreateProject = useCallback((name: string) => {
     audioEngine.stopPlayback();
     setIsPlaying(false);
+    setIsPaused(false);
     const fresh: ProjectData = {
       ...createInitialProject(),
       id: makeId('proj'),
@@ -800,6 +854,7 @@ export default function App() {
   const handleSelectProject = useCallback((id: string) => {
     audioEngine.stopPlayback();
     setIsPlaying(false);
+    setIsPaused(false);
     setActiveProjectId(id);
     setRulerBeat(0);
     setPlayheadBeat(0);
@@ -864,7 +919,9 @@ export default function App() {
         viewMode={viewMode}
         onChangeView={setViewMode}
         isPlaying={isPlaying}
+        isPaused={isPaused}
         onTogglePlayStop={handleTogglePlayStop}
+        onTogglePause={handleTogglePause}
         onReturn={handleReturn}
         loopEnabled={loopEnabled}
         onToggleLoop={handleToggleLoop}
@@ -1055,6 +1112,7 @@ export default function App() {
         onConfirmClearNotes={() => {
           audioEngine.stopPlayback();
           setIsPlaying(false);
+          setIsPaused(false);
           updateProject((p) => ({ ...p, notes: [] }));
           setClearConfirmOpen(false);
         }}

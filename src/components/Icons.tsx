@@ -16,6 +16,13 @@ export const SvgStop: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
   </svg>
 );
 
+export const SvgPause: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+    <rect x="6" y="5" width="4.5" height="14" rx="1.2" />
+    <rect x="13.5" y="5" width="4.5" height="14" rx="1.2" />
+  </svg>
+);
+
 export const SvgReturn: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
     <line x1="6" y1="5" x2="6" y2="19" />

@@ -14,7 +14,13 @@ import {
 } from '../utils/musicNotation';
 import { exportSvgSheetsToPdf } from '../utils/pdfExporter';
 import { SvgClear, SvgDownload, SvgDraw, SvgErase, SvgLock, SvgSelect } from './Icons';
-import { LayerSheetPage, SheetTool } from './LayerSheetPage';
+import {
+  EngravedSheetSvg,
+  LayerSheetPage,
+  SheetTool,
+  resolveBarsPerRow,
+  resolveLayerClefMode,
+} from './LayerSheetPage';
 
 interface MusicSheetViewProps {
   project: ProjectData;
@@ -39,9 +45,11 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
   onAuditionNote,
 }) => {
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const pdfExportWrapRef = useRef<HTMLDivElement | null>(null);
 
   const [containerWidth, setContainerWidth] = useState<number>(960);
   const [defaultClefMode, setDefaultClefMode] = useState<ClefMode>('grand');
+  const [layerClefOverrides, setLayerClefOverrides] = useState<Record<string, ClefMode | 'inherit'>>({});
   const [keyFifths, setKeyFifths] = useState<number>(0);
   const [selectedSheetLayerId, setSelectedSheetLayerId] = useState<string>('all');
   const [paperTheme, setPaperTheme] = useState<'paper' | 'dark'>('paper');
@@ -52,14 +60,25 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
   const [barsPerRowOverride, setBarsPerRowOverride] = useState<number | 'auto'>('auto');
   const [exportingAllPdf, setExportingAllPdf] = useState(false);
 
+  const totalBars = Math.max(1, Math.ceil(project.bars));
+  const onScreenSvgWidth = Math.max(320, Math.min(1160, containerWidth - 28));
+  const onScreenBarsPerRow = resolveBarsPerRow(barsPerRowOverride, onScreenSvgWidth);
+  const pdfBarsPerRow = totalBars > 4 ? 4 : onScreenBarsPerRow;
+  const pdfSvgWidth = totalBars > 4 ? 1120 : Math.max(760, onScreenSvgWidth);
+
   const handleExportAllPdf = async () => {
-    if (!scrollWrapRef.current || exportingAllPdf) return;
-    const svgs = Array.from(
-      scrollWrapRef.current.querySelectorAll<SVGSVGElement>('svg[data-layer-sheet-svg="true"]'),
-    );
-    if (svgs.length === 0) return;
+    if (exportingAllPdf || sheetsToRender.length === 0) return;
     setExportingAllPdf(true);
     try {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      const svgs = pdfExportWrapRef.current
+        ? Array.from(
+            pdfExportWrapRef.current.querySelectorAll<SVGSVGElement>('svg[data-pdf-export-svg="true"]'),
+          )
+        : [];
+      if (svgs.length === 0) return;
       const safeSong = (project.name || 'score').toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
       const suffix = selectedSheetLayerId === 'all' ? 'all_sheets' : 'sheet';
       await exportSvgSheetsToPdf(svgs, `${safeSong}_${suffix}.pdf`);
@@ -440,6 +459,10 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
               layer={layer}
               containerWidth={containerWidth}
               defaultClefMode={defaultClefMode}
+              clefOverride={layerClefOverrides[layer.id] ?? 'inherit'}
+              onChangeClefOverride={(mode) =>
+                setLayerClefOverrides((prev) => ({ ...prev, [layer.id]: mode }))
+              }
               keyFifths={keyFifths}
               paperTheme={paperTheme}
               tool={tool}
@@ -459,6 +482,33 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
           ))
         )}
       </div>
+
+      {/* Offscreen Print-Layout SVGs (4 bars per row when bars > 4) */}
+      {exportingAllPdf && sheetsToRender.length > 0 && (
+        <div
+          ref={pdfExportWrapRef}
+          className="fixed -left-[99999px] top-0 pointer-events-none opacity-0"
+          aria-hidden="true"
+        >
+          {sheetsToRender.map((layer) => (
+            <EngravedSheetSvg
+              key={`pdf_${layer.id}`}
+              project={project}
+              layer={layer}
+              svgWidth={pdfSvgWidth}
+              barsPerRow={pdfBarsPerRow}
+              clefMode={resolveLayerClefMode(
+                layer,
+                defaultClefMode,
+                layerClefOverrides[layer.id] ?? 'inherit',
+              )}
+              keyFifths={keyFifths}
+              paperTheme={paperTheme}
+              exportOnly
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 };

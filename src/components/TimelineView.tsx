@@ -1186,32 +1186,58 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     altKey: boolean;
   } | null>(null);
 
-  // Auto-scroll timeline horizontally to keep the playhead visible when Follow is enabled
+  const followRefs = useRef({
+    scrollX,
+    playheadBeat,
+    beatWidth,
+    maxScrollX,
+    gridW: 100,
+  });
+  followRefs.current = {
+    scrollX,
+    playheadBeat,
+    beatWidth,
+    maxScrollX,
+    gridW: Math.max(100, viewportSize.width - labelWidth),
+  };
+
+  // Seamlessly follow the playhead ruler during playback using smooth continuous damping
   useEffect(() => {
     if (!isPlaying || !followPlayhead) return;
-    if (gridActionRef.current?.type === 'pan' || activePointersRef.current.size >= 2) return;
 
-    const gridW = Math.max(100, viewportSize.width - labelWidth);
-    const playX = playheadBeat * beatWidth;
-    const leftComfort = scrollX + gridW * 0.06;
-    const rightComfort = scrollX + gridW * 0.85;
+    let rafId = 0;
+    let lastTime = performance.now();
 
-    if (playX < leftComfort || playX > rightComfort) {
-      const targetX = Math.max(0, Math.min(maxScrollX, playX - gridW * 0.15));
-      if (Math.abs(targetX - scrollX) > 1) {
-        setScrollX(targetX);
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const isUserPanning =
+        gridActionRef.current?.type === 'pan' ||
+        activePointersRef.current.size >= 2 ||
+        rulerDragRef.current === 'ruler';
+
+      if (!isUserPanning) {
+        const { scrollX: currX, playheadBeat: beat, beatWidth: bw, maxScrollX: maxX, gridW } =
+          followRefs.current;
+        const anchorX = gridW * 0.35;
+        const targetX = Math.max(0, Math.min(maxX, beat * bw - anchorX));
+        const diff = targetX - currX;
+
+        if (Math.abs(diff) > 0.25) {
+          const alpha = 1 - Math.exp(-18 * dt);
+          const nextX = currX + diff * alpha;
+          followRefs.current.scrollX = nextX;
+          setScrollX(nextX);
+        }
       }
-    }
-  }, [
-    beatWidth,
-    followPlayhead,
-    isPlaying,
-    labelWidth,
-    maxScrollX,
-    playheadBeat,
-    scrollX,
-    viewportSize.width,
-  ]);
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [isPlaying, followPlayhead]);
 
   const handleGridPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = e.currentTarget;

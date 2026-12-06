@@ -17,6 +17,27 @@ import {
   midiToStaffPlacement,
   staffStepToMidi,
 } from '../utils/musicNotation';
+import {
+  BeamSlotInput,
+  NoteheadKind,
+  computeBeamedGroupGeometry,
+  computeChordNoteOffsets,
+  computeHalfTiePath,
+  computeLedgerLineYs,
+  computeStemEndpointY,
+  computeTiePath,
+  getEngravingMetrics,
+  getFlagSvgPath,
+  getHalfNoteheadPath,
+  getStemAnchorX,
+  getWholeNoteheadPath,
+  groupConsecutiveSubBeatSlots,
+  layoutChordAccidentals,
+  layoutChordDots,
+  pitchToY,
+  resolveChordStemDirection,
+  yToPitchStep,
+} from '../utils/musicEngraving';
 import { makeId } from '../utils/projectStorage';
 import { exportSvgSheetsToPdf } from '../utils/pdfExporter';
 import { SvgDownload, SvgLock, SvgMute, SvgVolume } from './Icons';
@@ -28,6 +49,8 @@ interface LayerSheetPageProps {
   layer: Layer;
   containerWidth: number;
   defaultClefMode: ClefMode;
+  clefOverride?: ClefMode | 'inherit';
+  onChangeClefOverride?: (mode: ClefMode | 'inherit') => void;
   keyFifths: number;
   paperTheme: 'paper' | 'dark';
   tool: SheetTool;
@@ -45,19 +68,68 @@ interface LayerSheetPageProps {
   onToggleMute: (layerId: string, muted: boolean) => void;
 }
 
-const LINE_GAP = 9;
-const HALF_STEP = LINE_GAP / 2;
-const STAFF_HEIGHT = LINE_GAP * 4;
+export interface EngravedSheetSvgProps {
+  svgRef?: React.RefObject<SVGSVGElement | null>;
+  project: ProjectData;
+  layer: Layer;
+  svgWidth: number;
+  barsPerRow: number;
+  clefMode: ClefMode;
+  keyFifths: number;
+  paperTheme: 'paper' | 'dark';
+  tool?: SheetTool;
+  insertDuration?: NoteDurationValue;
+  accidentalChoice?: AccidentalChoice;
+  selectedNoteId?: string | null;
+  rulerBeat?: number;
+  playheadBeat?: number;
+  isPlaying?: boolean;
+  exportOnly?: boolean;
+  onChangeNotes?: (updater: (prev: NoteItem[]) => NoteItem[]) => void;
+  onSelectNote?: (id: string | null) => void;
+  onSetRulerBeat?: (beat: number) => void;
+  onAuditionNote?: (midi: number, layerId?: string) => void;
+}
+
+export function resolveBarsPerRow(barsPerRowOverride: number | 'auto', svgWidth: number): number {
+  if (barsPerRowOverride !== 'auto') return barsPerRowOverride;
+  if (svgWidth < 520) return 1;
+  if (svgWidth < 780) return 2;
+  if (svgWidth < 1040) return 3;
+  return 4;
+}
+
+export function resolveLayerClefMode(
+  layer: Layer,
+  defaultClefMode: ClefMode,
+  clefOverride: ClefMode | 'inherit' = 'inherit',
+): ClefMode {
+  if (clefOverride !== 'inherit') return clefOverride;
+  return defaultClefMode === 'grand' ? getRecommendedClef(layer) : defaultClefMode;
+}
+
+const S = 9;
+const ENGRAVING = getEngravingMetrics(S);
+const LINE_GAP = ENGRAVING.S;
+const STAFF_HEIGHT = ENGRAVING.staffHeight;
 const GRAND_GAP = 64;
 
+interface BarNoteSegment {
+  segmentId: string;
+  note: NoteItem;
+  barIdx: number;
+  startBeat: number;
+  duration: number;
+  tiedFromPrev: boolean;
+  tiedToNext: boolean;
+}
+
 function stepToY(step: number, clef: 'treble' | 'bass', staffTopY: number): number {
-  const { topLineStep } = getStaffReferenceStep(clef);
-  return staffTopY + (topLineStep - step) * HALF_STEP;
+  return pitchToY(step, clef, staffTopY, S);
 }
 
 function yToStep(y: number, clef: 'treble' | 'bass', staffTopY: number): number {
-  const { topLineStep } = getStaffReferenceStep(clef);
-  return Math.round(topLineStep - (y - staffTopY) / HALF_STEP);
+  return yToPitchStep(y, clef, staffTopY, S);
 }
 
 function getRecommendedClef(layer: Layer): ClefMode {
@@ -158,38 +230,31 @@ const QuarterRestSvg: React.FC<{ x: number; centerY: number; color: string }> = 
   />
 );
 
-export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
+export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
+  svgRef: externalSvgRef,
   project,
   layer,
-  containerWidth,
-  defaultClefMode,
+  svgWidth,
+  barsPerRow,
+  clefMode,
   keyFifths,
   paperTheme,
-  tool,
-  insertDuration,
-  accidentalChoice,
-  selectedNoteId,
-  barsPerRowOverride,
-  rulerBeat,
-  playheadBeat,
-  isPlaying,
+  tool = 'select',
+  insertDuration = 1,
+  accidentalChoice = 'auto',
+  selectedNoteId = null,
+  rulerBeat = 0,
+  playheadBeat = 0,
+  isPlaying = false,
+  exportOnly = false,
   onChangeNotes,
   onSelectNote,
   onSetRulerBeat,
   onAuditionNote,
-  onToggleMute,
 }) => {
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const [clefOverride, setClefOverride] = useState<ClefMode | 'inherit'>('inherit');
+  const internalSvgRef = useRef<SVGSVGElement | null>(null);
+  const svgRef = externalSvgRef ?? internalSvgRef;
   const [hoverPreview, setHoverPreview] = useState<{ x: number; y: number } | null>(null);
-  const [exportingPdf, setExportingPdf] = useState(false);
-
-  const clefMode: ClefMode =
-    clefOverride === 'inherit'
-      ? defaultClefMode === 'grand'
-        ? getRecommendedClef(layer)
-        : defaultClefMode
-      : clefOverride;
 
   const totalBars = Math.max(1, Math.ceil(project.bars));
   const beatsPerBar = project.beatsPerBar;
@@ -200,14 +265,38 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
     [project.notes, layer.id],
   );
 
-  const svgWidth = Math.max(320, Math.min(1160, containerWidth - 28));
-  const barsPerRow = useMemo(() => {
-    if (barsPerRowOverride !== 'auto') return barsPerRowOverride;
-    if (svgWidth < 520) return 1;
-    if (svgWidth < 780) return 2;
-    if (svgWidth < 1040) return 3;
-    return 4;
-  }, [barsPerRowOverride, svgWidth]);
+  const barSegmentsByBar = useMemo(() => {
+    const byBar = new Map<number, BarNoteSegment[]>();
+    for (const n of layerNotes) {
+      const noteStart = Math.max(0, n.startBeat);
+      const noteEnd = Math.min(totalBeats, n.startBeat + n.duration);
+      if (noteEnd - noteStart <= 0.02) continue;
+
+      const firstBar = Math.max(0, Math.floor(noteStart / beatsPerBar));
+      const lastBar = Math.min(totalBars - 1, Math.floor((noteEnd - 0.001) / beatsPerBar));
+      for (let barIdx = firstBar; barIdx <= lastBar; barIdx++) {
+        const barStart = barIdx * beatsPerBar;
+        const barEnd = Math.min(totalBeats, barStart + beatsPerBar);
+        const segStart = Math.max(barStart, noteStart);
+        const segEnd = Math.min(barEnd, noteEnd);
+        if (segEnd - segStart <= 0.02) continue;
+
+        const seg: BarNoteSegment = {
+          segmentId: `${n.id}_b${barIdx}`,
+          note: n,
+          barIdx,
+          startBeat: segStart,
+          duration: segEnd - segStart,
+          tiedFromPrev: segStart > noteStart + 0.02,
+          tiedToNext: segEnd < noteEnd - 0.02,
+        };
+        const arr = byBar.get(barIdx) ?? [];
+        arr.push(seg);
+        byBar.set(barIdx, arr);
+      }
+    }
+    return byBar;
+  }, [layerNotes, beatsPerBar, totalBars, totalBeats]);
 
   const numSystems = Math.ceil(totalBars / barsPerRow);
   const pagePadX = svgWidth < 520 ? 18 : 36;
@@ -249,6 +338,7 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
         };
 
   const activeBeat = isPlaying ? playheadBeat : rulerBeat;
+  const instName = getInstrumentDefinition(layer.instrumentId).name;
 
   const getSystemGeometry = (sysIdx: number) => {
     const sysTopY = headerHeight + sysIdx * (systemHeight + systemSpacing);
@@ -293,7 +383,7 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
     const geo = getSystemGeometry(sysIdx);
     const colIdx = barIdx - geo.firstBarIdx;
     const barX = geo.contentStartX + colIdx * geo.barWidth;
-    const relNorm = Math.max(0, Math.min(1, ((x - barX) / geo.barWidth - 0.04) / 0.88));
+    const relNorm = Math.max(0, Math.min(1, ((x - barX) / geo.barWidth - 0.075) / 0.86));
 
     const snap = Math.min(0.5, insertDuration);
     const beatInBar = Math.min(
@@ -311,7 +401,7 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
     const staffTop = targetClef === 'treble' ? geo.trebleTopY : geo.bassTopY;
     const step = yToStep(y, targetClef, staffTop);
     const snappedY = stepToY(step, targetClef, staffTop);
-    const snappedX = barX + (0.04 + 0.88 * (beatInBar / beatsPerBar)) * geo.barWidth;
+    const snappedX = barX + (0.075 + 0.86 * (beatInBar / beatsPerBar)) * geo.barWidth;
 
     return { beat: absoluteBeat, step, x: snappedX, y: snappedY };
   };
@@ -321,6 +411,7 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
     sysIdx: number,
     barIdx: number,
   ) => {
+    if (exportOnly) return;
     const resolved = resolvePointerOnStaff(e.clientX, e.clientY, sysIdx, barIdx);
     if (!resolved) return;
 
@@ -337,27 +428,28 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
         velocity: 0.85,
         layerId: layer.id,
       };
-      onChangeNotes((prev) => [...prev, newNote]);
+      onChangeNotes?.((prev) => [...prev, newNote]);
       const canSelect =
         !layer.muted &&
         !layer.hidden &&
         !isBeatInDisabledSection(newNote.startBeat, project.sections, beatsPerBar);
-      onSelectNote(canSelect ? newNote.id : null);
-      onAuditionNote(midi, layer.id);
+      onSelectNote?.(canSelect ? newNote.id : null);
+      onAuditionNote?.(midi, layer.id);
     } else if (tool === 'select') {
-      onSelectNote(null);
-      onSetRulerBeat(resolved.beat);
+      onSelectNote?.(null);
+      onSetRulerBeat?.(resolved.beat);
     }
   };
 
   const handleNoteTap = (e: React.MouseEvent, note: NoteItem) => {
     e.stopPropagation();
+    if (exportOnly) return;
     if (tool === 'erase') {
       if (layer.locked || isBeatInLockedSection(note.startBeat, project.sections, beatsPerBar)) {
         return;
       }
-      onChangeNotes((prev) => prev.filter((n) => n.id !== note.id));
-      if (selectedNoteId === note.id) onSelectNote(null);
+      onChangeNotes?.((prev) => prev.filter((n) => n.id !== note.id));
+      if (selectedNoteId === note.id) onSelectNote?.(null);
       return;
     }
     const selectable =
@@ -367,141 +459,25 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
     if (!selectable) {
       return;
     }
-    onSelectNote(note.id);
-    onAuditionNote(note.midi, note.layerId);
+    onSelectNote?.(note.id);
+    onAuditionNote?.(note.midi, note.layerId);
   };
 
-  const handleDownloadSvg = () => {
-    if (!svgRef.current) return;
-    const clone = svgRef.current.cloneNode(true) as SVGSVGElement;
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    clone.querySelectorAll('[data-export-ignore="true"]').forEach((n) => n.remove());
-    const serializer = new XMLSerializer();
-    const svgString = serializer.serializeToString(clone);
-    const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    const safeSong = (project.name || 'score').toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
-    const safeLayer = (layer.name || 'layer').toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
-    a.href = url;
-    a.download = `${safeSong}_${safeLayer}_sheet.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleDownloadPdf = async () => {
-    if (!svgRef.current || exportingPdf) return;
-    setExportingPdf(true);
-    try {
-      const safeSong = (project.name || 'score').toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
-      const safeLayer = (layer.name || 'layer').toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
-      await exportSvgSheetsToPdf([svgRef.current], `${safeSong}_${safeLayer}_sheet.pdf`);
-    } finally {
-      setExportingPdf(false);
-    }
-  };
-
-  const instName = getInstrumentDefinition(layer.instrumentId).name;
-  const effName = getEffectDefinition(layer.effectId).name;
-
-  // Scroll target ref when playhead moves across systems
   useEffect(() => {
-    // Keep hover clean on tool switch
     if (tool !== 'insert') setHoverPreview(null);
   }, [tool]);
 
   return (
-    <section
-      aria-label={`${layer.name} Sheet`}
-      className="w-full max-w-[1160px] mx-auto rounded-2xl border border-white/[0.1] bg-[#131722] shadow-2xl overflow-hidden shrink-0"
+    <svg
+      ref={svgRef}
+      data-layer-sheet-svg={exportOnly ? undefined : 'true'}
+      data-pdf-export-svg={exportOnly ? 'true' : undefined}
+      width={svgWidth}
+      height={svgHeight}
+      viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+      className="rounded-lg shadow-lg select-none shrink-0"
+      style={{ backgroundColor: palette.bg }}
     >
-      {/* Layer Sheet Header Bar */}
-      <div className="px-3.5 sm:px-4 py-2.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2 bg-[#171C2A]">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span
-            className="w-3 h-3 rounded-full shrink-0"
-            style={{
-              backgroundColor: layer.locked
-                ? darkenHexColor(layer.color, 0.38)
-                : layer.color,
-            }}
-          />
-          <h2 className="text-sm font-semibold text-slate-100 truncate">
-            {layer.name}
-          </h2>
-          {layer.locked && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-semibold shrink-0">
-              <SvgLock className="w-3 h-3" />
-              Locked
-            </span>
-          )}
-          <span className="text-xs text-slate-400 truncate hidden sm:inline">
-            · {instName} · {effName} · {layerNotes.length} notes
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            disabled={layer.locked}
-            onClick={() => onToggleMute(layer.id, !layer.muted)}
-            title={layer.locked ? 'Layer is locked' : layer.muted ? 'Unmute Layer' : 'Mute Layer'}
-            className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 disabled:opacity-45 disabled:pointer-events-none cursor-pointer ${
-              layer.muted
-                ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
-                : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
-            }`}
-          >
-            {layer.muted ? <SvgMute className="w-3.5 h-3.5" /> : <SvgVolume className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{layer.muted ? 'Muted' : 'Active'}</span>
-          </button>
-
-          <select
-            value={clefOverride}
-            onChange={(e) => setClefOverride(e.target.value as ClefMode | 'inherit')}
-            aria-label={`${layer.name} Clef`}
-            className="h-8 px-2 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-xs text-slate-200 cursor-pointer"
-          >
-            <option value="inherit">Clef: Auto ({getRecommendedClef(layer)})</option>
-            <option value="grand">Grand Staff</option>
-            <option value="treble">Treble Clef</option>
-            <option value="bass">Bass Clef</option>
-          </select>
-
-          <button
-            type="button"
-            onClick={handleDownloadSvg}
-            title={`Export ${layer.name} SVG`}
-            className="h-8 px-2.5 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-xs font-medium text-slate-200 flex items-center gap-1.5 cursor-pointer"
-          >
-            <SvgDownload className="w-3.5 h-3.5 text-emerald-400" />
-            <span>SVG</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleDownloadPdf()}
-            disabled={exportingPdf}
-            title={`Export ${layer.name} PDF`}
-            className="h-8 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <SvgDownload className="w-3.5 h-3.5" />
-            <span>{exportingPdf ? '...' : 'PDF'}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Engraved SVG Score for this Layer */}
-      <div className="overflow-x-auto flex justify-center p-2 sm:p-3 bg-[#0B0E14]/60">
-        <svg
-          ref={svgRef}
-          data-layer-sheet-svg="true"
-          width={svgWidth}
-          height={svgHeight}
-          viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-          className="rounded-lg shadow-lg select-none shrink-0"
-          style={{ backgroundColor: palette.bg }}
-        >
           {/* Sheet Header */}
           <text
             x={pagePadX}
@@ -550,6 +526,318 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
             const systemEndX = contentStartX + barCountInRow * barWidth;
             const trebleKey = getKeySignatureSymbolSteps(keyFifths, 'treble');
             const bassKey = getKeySignatureSymbolSteps(keyFifths, 'bass');
+
+            // Precompute engraved bar layouts within this system so cross-bar ties connect cleanly
+            const systemNodePositions = new Map<
+              string,
+              { nx: number; ny: number; stemUp: boolean; clefKey: 'treble' | 'bass'; noteId: string; barIdx: number }
+            >();
+
+            const renderedBars = Array.from({ length: barCountInRow }, (_, colIdx) => {
+              const barIdx = firstBarIdx + colIdx;
+              const barNum = barIdx + 1;
+              const barX = contentStartX + colIdx * barWidth;
+              const barStartBeat = barIdx * beatsPerBar;
+              const barEndBeat = Math.min(totalBeats, barStartBeat + beatsPerBar);
+
+              const sectionHere = project.sections.find((s) => s.barFrom === barNum);
+              const barFade = project.barFades.find((f) => f.bar === barNum);
+
+              const barSegments = [...(barSegmentsByBar.get(barIdx) ?? [])].sort(
+                (a, b) => a.startBeat - b.startBeat || a.note.midi - b.note.midi,
+              );
+
+              const beatGroups = new Map<number, BarNoteSegment[]>();
+              for (const seg of barSegments) {
+                const key = Math.round((seg.startBeat - barStartBeat) * 32);
+                const list = beatGroups.get(key) ?? [];
+                list.push(seg);
+                beatGroups.set(key, list);
+              }
+
+              const sortedSlots = Array.from(beatGroups.entries()).sort((a, b) => a[0] - b[0]);
+
+              // Compute clef-level chords, beam groups, stems, offsets, dots, and accidentals
+              const clefEngravings = (['treble', 'bass'] as const).map((clefKey) => {
+                const staffTop = clefKey === 'treble' ? trebleTopY : bassTopY;
+                const { middleLineStep } = getStaffReferenceStep(clefKey);
+                const middleLineY = stepToY(middleLineStep, clefKey, staffTop);
+
+                interface SlotBuild {
+                  id: string;
+                  groupKey: number;
+                  startBeat: number;
+                  duration: number;
+                  flags: 0 | 1 | 2 | 3;
+                  baseX: number;
+                  glyph: ReturnType<typeof classifyDuration>;
+                  noteheadKind: NoteheadKind;
+                  placements: Array<{
+                    seg: BarNoteSegment;
+                    diatonicStep: number;
+                    accidental: 'sharp' | 'flat' | 'natural' | null;
+                    clef: 'treble' | 'bass';
+                    y: number;
+                  }>;
+                  minStep: number;
+                  maxStep: number;
+                  minNoteY: number;
+                  maxNoteY: number;
+                }
+
+                const slotBuilds: SlotBuild[] = [];
+                for (const [groupKey, segs] of sortedSlots) {
+                  const clefSegs = segs.filter(
+                    (seg) => midiToStaffPlacement(seg.note.midi, clefMode, keyFifths).clef === clefKey,
+                  );
+                  if (clefSegs.length === 0) continue;
+
+                  const relBeat = clefSegs[0].startBeat - barStartBeat;
+                  const baseX = barX + (0.075 + 0.86 * (relBeat / beatsPerBar)) * barWidth;
+                  const glyph = classifyDuration(Math.max(...clefSegs.map((s) => s.duration)));
+                  const noteheadKind: NoteheadKind = !glyph.hasStem
+                    ? 'whole'
+                    : glyph.hollow
+                      ? 'half'
+                      : 'solid';
+
+                  const placements = clefSegs
+                    .map((seg) => {
+                      const pl = midiToStaffPlacement(seg.note.midi, clefMode, keyFifths);
+                      return {
+                        seg,
+                        ...pl,
+                        y: stepToY(pl.diatonicStep, clefKey, staffTop),
+                      };
+                    })
+                    .sort((a, b) => a.diatonicStep - b.diatonicStep || a.seg.note.midi - b.seg.note.midi);
+
+                  const steps = placements.map((p) => p.diatonicStep);
+                  const ys = placements.map((p) => p.y);
+
+                  slotBuilds.push({
+                    id: `${barIdx}_${clefKey}_${groupKey}`,
+                    groupKey,
+                    startBeat: clefSegs[0].startBeat,
+                    duration: Math.max(...clefSegs.map((s) => s.duration)),
+                    flags: glyph.flags,
+                    baseX,
+                    glyph,
+                    noteheadKind,
+                    placements,
+                    minStep: Math.min(...steps),
+                    maxStep: Math.max(...steps),
+                    minNoteY: Math.min(...ys),
+                    maxNoteY: Math.max(...ys),
+                  });
+                }
+
+                const beamGroups = groupConsecutiveSubBeatSlots(slotBuilds, barStartBeat);
+                const beamedSlotStemMap = new Map<
+                  string,
+                  { stemUp: boolean; stemX: number; stemTipY: number }
+                >();
+                const beamPolygons: Array<{ key: string; points: string }> = [];
+
+                for (const grp of beamGroups) {
+                  if (grp.length < 2) continue;
+                  const beamInputs: BeamSlotInput[] = grp.map((s) => ({
+                    id: s.id,
+                    startBeat: s.startBeat,
+                    duration: s.duration,
+                    flags: s.flags,
+                    baseX: s.baseX,
+                    minStep: s.minStep,
+                    maxStep: s.maxStep,
+                    minNoteY: s.minNoteY,
+                    maxNoteY: s.maxNoteY,
+                  }));
+                  const layout = computeBeamedGroupGeometry(
+                    beamInputs,
+                    middleLineStep,
+                    middleLineY,
+                    S,
+                  );
+                  for (const s of grp) {
+                    beamedSlotStemMap.set(s.id, {
+                      stemUp: layout.stemUp,
+                      stemX: layout.stemXById[s.id],
+                      stemTipY: layout.stemTipYById[s.id],
+                    });
+                  }
+                  layout.beams.forEach((b, bi) => {
+                    beamPolygons.push({
+                      key: `bm_${grp[0].id}_${b.level}_${bi}`,
+                      points: b.points,
+                    });
+                  });
+                }
+
+                const chordRenders = slotBuilds.map((slot) => {
+                  const beamedInfo = beamedSlotStemMap.get(slot.id);
+                  const isBeamed = Boolean(beamedInfo);
+                  const steps = slot.placements.map((p) => p.diatonicStep);
+                  const stemUp = beamedInfo
+                    ? beamedInfo.stemUp
+                    : resolveChordStemDirection(steps, middleLineStep);
+
+                  const noteOffsets = computeChordNoteOffsets(steps, stemUp, S);
+                  const stemX = beamedInfo
+                    ? beamedInfo.stemX
+                    : getStemAnchorX(slot.baseX, stemUp, S);
+
+                  const { stemStartY, stemTipY } = beamedInfo
+                    ? {
+                        stemStartY: stemUp ? slot.maxNoteY : slot.minNoteY,
+                        stemTipY: beamedInfo.stemTipY,
+                      }
+                    : computeStemEndpointY(
+                        slot.minNoteY,
+                        slot.maxNoteY,
+                        stemUp,
+                        middleLineY,
+                        S,
+                      );
+
+                  const positionedNotes = slot.placements.map((p, idx) => {
+                    const nx = slot.baseX + noteOffsets[idx];
+                    const ny = p.y;
+                    systemNodePositions.set(p.seg.segmentId, {
+                      nx,
+                      ny,
+                      stemUp,
+                      clefKey,
+                      noteId: p.seg.note.id,
+                      barIdx,
+                    });
+                    return { ...p, nx, ny };
+                  });
+
+                  // Collect deduplicated ledger lines across all noteheads in this chord
+                  const ledgerMap = new Map<string, { x1: number; x2: number; y: number }>();
+                  for (const pn of positionedNotes) {
+                    const halfW =
+                      slot.noteheadKind === 'whole'
+                        ? (1.6 * ENGRAVING.wholeNoteheadWidth) / 2
+                        : ENGRAVING.ledgerHalfWidth;
+                    const lys = computeLedgerLineYs(pn.diatonicStep, clefKey, staffTop, S);
+                    for (const ly of lys) {
+                      const x1 = pn.nx - halfW;
+                      const x2 = pn.nx + halfW;
+                      const lk = `${Math.round(x1 * 10)}_${Math.round(ly * 10)}`;
+                      ledgerMap.set(lk, { x1, x2, y: ly });
+                    }
+                  }
+
+                  const noteHalfW =
+                    slot.noteheadKind === 'whole'
+                      ? ENGRAVING.wholeNoteheadWidth / 2
+                      : ENGRAVING.noteheadWidth / 2;
+                  const chordMinLeftX = Math.min(...positionedNotes.map((pn) => pn.nx - noteHalfW));
+
+                  const accidentalPlacements = layoutChordAccidentals(
+                    positionedNotes
+                      .filter((pn) => pn.accidental !== null)
+                      .map((pn) => ({
+                        id: pn.seg.segmentId,
+                        diatonicStep: pn.diatonicStep,
+                        y: pn.ny,
+                        accidental: pn.accidental!,
+                      })),
+                    chordMinLeftX,
+                    S,
+                  );
+
+                  const dotPlacements = slot.glyph.dotted
+                    ? layoutChordDots(
+                        positionedNotes.map((pn) => ({
+                          diatonicStep: pn.diatonicStep,
+                          x: pn.nx,
+                          y: pn.ny,
+                          kind: slot.noteheadKind,
+                        })),
+                        S,
+                      )
+                    : [];
+
+                  return {
+                    slot,
+                    isBeamed,
+                    stemUp,
+                    stemX,
+                    stemStartY,
+                    stemTipY,
+                    positionedNotes,
+                    ledgerLines: Array.from(ledgerMap.values()),
+                    accidentalPlacements,
+                    dotPlacements,
+                  };
+                });
+
+                return {
+                  clefKey,
+                  beamPolygons,
+                  chordRenders,
+                };
+              });
+
+              return {
+                barIdx,
+                barNum,
+                barX,
+                barStartBeat,
+                barEndBeat,
+                sectionHere,
+                barFade,
+                barSegments,
+                clefEngravings,
+              };
+            });
+
+            // Collect tie arcs within this system and across system breaks
+            const systemTiePaths: Array<{ key: string; d: string }> = [];
+            for (const barData of renderedBars) {
+              for (const seg of barData.barSegments) {
+                const currPos = systemNodePositions.get(seg.segmentId);
+                if (!currPos) continue;
+
+                if (seg.tiedToNext) {
+                  const nextSegId = `${seg.note.id}_b${seg.barIdx + 1}`;
+                  const nextPos = systemNodePositions.get(nextSegId);
+                  if (nextPos) {
+                    const tie = computeTiePath(
+                      currPos.nx,
+                      currPos.ny,
+                      nextPos.nx,
+                      nextPos.ny,
+                      currPos.stemUp,
+                      S,
+                    );
+                    systemTiePaths.push({
+                      key: `tie_${seg.segmentId}_${nextSegId}`,
+                      d: tie.d,
+                    });
+                  } else {
+                    // Ties out across a system break
+                    systemTiePaths.push({
+                      key: `tie_out_${seg.segmentId}`,
+                      d: computeHalfTiePath(currPos.nx, currPos.ny, 'outgoing', currPos.stemUp, S),
+                    });
+                  }
+                }
+
+                if (seg.tiedFromPrev) {
+                  const prevBarIdx = seg.barIdx - 1;
+                  if (prevBarIdx < firstBarIdx) {
+                    // Ties in from the previous system
+                    systemTiePaths.push({
+                      key: `tie_in_${seg.segmentId}`,
+                      d: computeHalfTiePath(currPos.nx, currPos.ny, 'incoming', currPos.stemUp, S),
+                    });
+                  }
+                }
+              }
+            }
 
             return (
               <g key={sysIdx}>
@@ -660,27 +948,18 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                   </>
                 )}
 
-                {Array.from({ length: barCountInRow }, (_, colIdx) => {
-                  const barIdx = firstBarIdx + colIdx;
-                  const barNum = barIdx + 1;
-                  const barX = contentStartX + colIdx * barWidth;
-                  const barStartBeat = barIdx * beatsPerBar;
-                  const barEndBeat = Math.min(totalBeats, barStartBeat + beatsPerBar);
-
-                  const sectionHere = project.sections.find((s) => s.barFrom === barNum);
-                  const barFade = project.barFades.find((f) => f.bar === barNum);
-
-                  const barNotes = layerNotes
-                    .filter((n) => n.startBeat >= barStartBeat - 0.001 && n.startBeat < barEndBeat - 0.001)
-                    .sort((a, b) => a.startBeat - b.startBeat || a.midi - b.midi);
-
-                  const beatGroups = new Map<number, NoteItem[]>();
-                  for (const n of barNotes) {
-                    const key = Math.round((n.startBeat - barStartBeat) * 32);
-                    const list = beatGroups.get(key) ?? [];
-                    list.push(n);
-                    beatGroups.set(key, list);
-                  }
+                {renderedBars.map((barData) => {
+                  const {
+                    barIdx,
+                    barNum,
+                    barX,
+                    barStartBeat,
+                    barEndBeat,
+                    sectionHere,
+                    barFade,
+                    barSegments,
+                    clefEngravings,
+                  } = barData;
 
                   const isoA = Math.min(project.isolation.pointABeat, project.isolation.pointBBeat);
                   const isoB = Math.max(project.isolation.pointABeat, project.isolation.pointBBeat);
@@ -753,8 +1032,8 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                         fontSize="10"
                         fontWeight="600"
                         fontFamily="JetBrains Mono, monospace"
-                        className="cursor-pointer"
-                        onClick={() => onSetRulerBeat(barStartBeat)}
+                        className={exportOnly ? undefined : 'cursor-pointer'}
+                        onClick={exportOnly ? undefined : () => onSetRulerBeat?.(barStartBeat)}
                       >
                         {barNum}
                       </text>
@@ -804,26 +1083,28 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                         />
                       )}
 
-                      <rect
-                        x={barX}
-                        y={hitAreaTop}
-                        width={barWidth}
-                        height={hitAreaBottom - hitAreaTop}
-                        fill="transparent"
-                        className={tool === 'insert' ? 'cursor-crosshair' : 'cursor-pointer'}
-                        onMouseMove={(e) => {
-                          if (tool !== 'insert') {
-                            if (hoverPreview) setHoverPreview(null);
-                            return;
-                          }
-                          const res = resolvePointerOnStaff(e.clientX, e.clientY, sysIdx, barIdx);
-                          if (res) setHoverPreview({ x: res.x, y: res.y });
-                        }}
-                        onMouseLeave={() => setHoverPreview(null)}
-                        onClick={(e) => handleMeasureTap(e, sysIdx, barIdx)}
-                      />
+                      {!exportOnly && (
+                        <rect
+                          x={barX}
+                          y={hitAreaTop}
+                          width={barWidth}
+                          height={hitAreaBottom - hitAreaTop}
+                          fill="transparent"
+                          className={tool === 'insert' ? 'cursor-crosshair' : 'cursor-pointer'}
+                          onMouseMove={(e) => {
+                            if (tool !== 'insert') {
+                              if (hoverPreview) setHoverPreview(null);
+                              return;
+                            }
+                            const res = resolvePointerOnStaff(e.clientX, e.clientY, sysIdx, barIdx);
+                            if (res) setHoverPreview({ x: res.x, y: res.y });
+                          }}
+                          onMouseLeave={() => setHoverPreview(null)}
+                          onClick={(e) => handleMeasureTap(e, sysIdx, barIdx)}
+                        />
+                      )}
 
-                      {barNotes.length === 0 && (
+                      {barSegments.length === 0 && (
                         <>
                           {(clefMode === 'grand' || clefMode === 'treble') && (
                             <rect
@@ -850,13 +1131,13 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                         </>
                       )}
 
-                      {barNotes.length > 0 &&
+                      {barSegments.length > 0 &&
                         Array.from({ length: beatsPerBar }, (_, bInBar) => {
                           const bBeat = barStartBeat + bInBar;
-                          const covered = barNotes.some(
-                            (n) =>
-                              bBeat >= n.startBeat - 0.05 &&
-                              bBeat < n.startBeat + n.duration - 0.05,
+                          const covered = barSegments.some(
+                            (s) =>
+                              bBeat >= s.startBeat - 0.05 &&
+                              bBeat < s.startBeat + s.duration - 0.05,
                           );
                           if (covered) return null;
                           const rx = barX + ((bInBar + 0.35) / beatsPerBar) * barWidth;
@@ -873,213 +1154,156 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                           );
                         })}
 
-                      {Array.from(beatGroups.entries()).map(([groupKey, groupNotes]) => {
-                        const relBeat = groupNotes[0].startBeat - barStartBeat;
-                        const baseX = barX + (0.04 + 0.88 * (relBeat / beatsPerBar)) * barWidth;
+                      {clefEngravings.map((ce) => (
+                        <g key={ce.clefKey}>
+                          {/* Beamed Sub-Beat Bars */}
+                          {ce.beamPolygons.map((bm) => (
+                            <polygon
+                              key={bm.key}
+                              points={bm.points}
+                              fill={palette.ink}
+                              pointerEvents="none"
+                            />
+                          ))}
 
-                        const byClef: Record<'treble' | 'bass', NoteItem[]> = {
-                          treble: [],
-                          bass: [],
-                        };
-                        for (const n of groupNotes) {
-                          const p = midiToStaffPlacement(n.midi, clefMode, keyFifths);
-                          byClef[p.clef].push(n);
-                        }
+                          {/* Chords & Individual Notes */}
+                          {ce.chordRenders.map((cr) => {
+                            const {
+                              slot,
+                              isBeamed,
+                              stemUp,
+                              stemX,
+                              stemStartY,
+                              stemTipY,
+                              positionedNotes,
+                              ledgerLines,
+                              accidentalPlacements,
+                              dotPlacements,
+                            } = cr;
 
-                        return (
-                          <g key={`g_${groupKey}`}>
-                            {(['treble', 'bass'] as const).map((clefKey) => {
-                              const cNotes = byClef[clefKey];
-                              if (cNotes.length === 0) return null;
+                            return (
+                              <g key={slot.id}>
+                                {/* Ledger Lines (1.6 * noteheadWidth at whole-S intervals) */}
+                                {ledgerLines.map((ll, li) => (
+                                  <line
+                                    key={`ll_${li}`}
+                                    x1={ll.x1}
+                                    y1={ll.y}
+                                    x2={ll.x2}
+                                    y2={ll.y}
+                                    stroke={palette.staffLine}
+                                    strokeWidth="1.25"
+                                    pointerEvents="none"
+                                  />
+                                ))}
 
-                              const staffTop = clefKey === 'treble' ? trebleTopY : bassTopY;
-                              const { bottomLineStep, middleLineStep, topLineStep } =
-                                getStaffReferenceStep(clefKey);
+                                {/* Stem (Anchored to notehead right edge if up, left edge if down; >= 3.5*S & middle line reach) */}
+                                {slot.glyph.hasStem && (
+                                  <line
+                                    x1={stemX}
+                                    y1={stemStartY}
+                                    x2={stemX}
+                                    y2={stemTipY}
+                                    stroke={palette.ink}
+                                    strokeWidth={ENGRAVING.stemWidth}
+                                    strokeLinecap="butt"
+                                    pointerEvents="none"
+                                  />
+                                )}
 
-                              const placements = cNotes
-                                .map((n) => ({
-                                  note: n,
-                                  ...midiToStaffPlacement(n.midi, clefMode, keyFifths),
-                                }))
-                                .sort((a, b) => a.diatonicStep - b.diatonicStep || a.note.midi - b.note.midi);
-
-                              const avgStep =
-                                placements.reduce((s, p) => s + p.diatonicStep, 0) /
-                                placements.length;
-                              const stemUp = avgStep <= middleLineStep;
-
-                              const noteOffsets: number[] = [];
-                              const stepOccupiedBase = new Set<number>();
-                              const unisonCountAtStep = new Map<number, number>();
-                              for (let idx = 0; idx < placements.length; idx++) {
-                                const step = placements[idx].diatonicStep;
-                                const unisonIdx = unisonCountAtStep.get(step) ?? 0;
-                                unisonCountAtStep.set(step, unisonIdx + 1);
-                                if (unisonIdx > 0) {
-                                  noteOffsets.push((stemUp ? 1 : -1) * unisonIdx * 11.5);
-                                } else if (
-                                  stepOccupiedBase.has(step - 1) ||
-                                  stepOccupiedBase.has(step + 1)
-                                ) {
-                                  noteOffsets.push(stemUp ? 10.5 : -10.5);
-                                } else {
-                                  stepOccupiedBase.add(step);
-                                  noteOffsets.push(0);
-                                }
-                              }
-                              const minOffset = Math.min(0, ...noteOffsets);
-                              let accSlot = 0;
-
-                              const glyph = classifyDuration(
-                                Math.max(...cNotes.map((n) => n.duration)),
-                              );
-
-                              const ys = placements.map((p) =>
-                                stepToY(p.diatonicStep, clefKey, staffTop),
-                              );
-                              const minNoteY = Math.min(...ys);
-                              const maxNoteY = Math.max(...ys);
-                              const stemLen = 28;
-                              const stemX = stemUp ? baseX + 5.2 : baseX - 5.2;
-                              const stemTopY = stemUp ? minNoteY - stemLen : minNoteY;
-                              const stemBotY = stemUp ? maxNoteY : maxNoteY + stemLen;
-
-                              return (
-                                <g key={clefKey}>
-                                  {glyph.hasStem && (
-                                    <line
-                                      x1={stemX}
-                                      y1={stemTopY}
-                                      x2={stemX}
-                                      y2={stemBotY}
-                                      stroke={palette.ink}
-                                      strokeWidth="1.5"
+                                {/* Unbeamed Sub-Beat Flags (always curve right regardless of stem direction) */}
+                                {!isBeamed &&
+                                  slot.glyph.hasStem &&
+                                  slot.glyph.flags > 0 &&
+                                  Array.from({ length: slot.glyph.flags }, (_, fi) => (
+                                    <path
+                                      key={`fl_${fi}`}
+                                      d={getFlagSvgPath(stemX, stemTipY, stemUp, fi, S)}
+                                      fill={palette.ink}
                                       pointerEvents="none"
                                     />
-                                  )}
+                                  ))}
 
-                                  {glyph.hasStem &&
-                                    glyph.flags > 0 &&
-                                    Array.from({ length: glyph.flags }, (_, fi) => {
-                                      const fy = stemUp
-                                        ? stemTopY + fi * 6
-                                        : stemBotY - fi * 6;
-                                      return (
-                                        <path
-                                          key={`fl_${fi}`}
-                                          d={
-                                            stemUp
-                                              ? `M ${stemX} ${fy} C ${stemX + 8} ${fy + 4}, ${stemX + 9} ${fy + 11}, ${stemX + 4} ${fy + 15}`
-                                              : `M ${stemX} ${fy} C ${stemX + 8} ${fy - 4}, ${stemX + 9} ${fy - 11}, ${stemX + 4} ${fy - 15}`
-                                          }
+                                {/* Staggered Accidentals (Right-to-left from top note down) */}
+                                {accidentalPlacements.map((acc) => (
+                                  <AccidentalSvg
+                                    key={`acc_${acc.id}`}
+                                    type={acc.type}
+                                    x={acc.x}
+                                    y={acc.y}
+                                    color={palette.ink}
+                                  />
+                                ))}
+
+                                {/* Noteheads */}
+                                {positionedNotes.map((pn) => {
+                                  const isSelected = pn.seg.note.id === selectedNoteId;
+                                  const headFill = isSelected ? palette.selectRing : palette.ink;
+                                  return (
+                                    <g
+                                      key={pn.seg.segmentId}
+                                      className={exportOnly ? undefined : 'cursor-pointer'}
+                                      onClick={
+                                        exportOnly
+                                          ? undefined
+                                          : (e) => handleNoteTap(e, pn.seg.note)
+                                      }
+                                    >
+                                      {isSelected && (
+                                        <circle
+                                          cx={pn.nx}
+                                          cy={pn.ny}
+                                          r={1.25 * S}
                                           fill="none"
-                                          stroke={palette.ink}
-                                          strokeWidth="1.8"
-                                          strokeLinecap="round"
-                                          pointerEvents="none"
+                                          stroke={palette.selectRing}
+                                          strokeWidth="2"
                                         />
-                                      );
-                                    })}
+                                      )}
 
-                                  {placements.map((p, idx) => {
-                                    const ny = stepToY(p.diatonicStep, clefKey, staffTop);
-                                    const nx = baseX + noteOffsets[idx];
-                                    const accX = p.accidental
-                                      ? baseX + minOffset - 13 - accSlot++ * 9.5
-                                      : 0;
+                                      <circle cx={pn.nx} cy={pn.ny} r={13} fill="transparent" />
 
-                                    const isSelected = p.note.id === selectedNoteId;
-
-                                    const ledgers: number[] = [];
-                                    for (
-                                      let s = bottomLineStep - 2;
-                                      s >= p.diatonicStep;
-                                      s -= 2
-                                    ) {
-                                      ledgers.push(stepToY(s, clefKey, staffTop));
-                                    }
-                                    for (
-                                      let s = topLineStep + 2;
-                                      s <= p.diatonicStep;
-                                      s += 2
-                                    ) {
-                                      ledgers.push(stepToY(s, clefKey, staffTop));
-                                    }
-
-                                    return (
-                                      <g
-                                        key={p.note.id}
-                                        className="cursor-pointer"
-                                        onClick={(e) => handleNoteTap(e, p.note)}
-                                      >
-                                        {ledgers.map((ly, li) => (
-                                          <line
-                                            key={li}
-                                            x1={nx - 10}
-                                            y1={ly}
-                                            x2={nx + 10}
-                                            y2={ly}
-                                            stroke={palette.staffLine}
-                                            strokeWidth="1.2"
-                                          />
-                                        ))}
-
-                                        {p.accidental && (
-                                          <AccidentalSvg
-                                            type={p.accidental}
-                                            x={accX}
-                                            y={ny}
-                                            color={palette.ink}
-                                          />
-                                        )}
-
-                                        {isSelected && (
-                                          <circle
-                                            cx={nx}
-                                            cy={ny}
-                                            r={10.5}
-                                            fill="none"
-                                            stroke={palette.selectRing}
-                                            strokeWidth="2"
-                                          />
-                                        )}
-
-                                        <circle cx={nx} cy={ny} r={13} fill="transparent" />
-
+                                      {slot.noteheadKind === 'whole' ? (
+                                        <path
+                                          d={getWholeNoteheadPath(pn.nx, pn.ny, S)}
+                                          fill={headFill}
+                                          fillRule="evenodd"
+                                        />
+                                      ) : slot.noteheadKind === 'half' ? (
+                                        <path
+                                          d={getHalfNoteheadPath(pn.nx, pn.ny, S)}
+                                          fill={headFill}
+                                          fillRule="evenodd"
+                                        />
+                                      ) : (
                                         <ellipse
-                                          cx={nx}
-                                          cy={ny}
-                                          rx={5.8}
-                                          ry={4.1}
-                                          transform={`rotate(-18 ${nx} ${ny})`}
-                                          fill={glyph.hollow ? palette.bg : palette.ink}
-                                          stroke={
-                                            isSelected
-                                              ? palette.selectRing
-                                              : glyph.hollow
-                                                ? palette.ink
-                                                : palette.bg
-                                          }
-                                          strokeWidth={glyph.hollow ? 2 : 1.1}
+                                          cx={pn.nx}
+                                          cy={pn.ny}
+                                          rx={ENGRAVING.noteheadWidth / 2}
+                                          ry={ENGRAVING.noteheadHeight / 2}
+                                          transform={`rotate(${ENGRAVING.noteheadTiltDeg} ${pn.nx} ${pn.ny})`}
+                                          fill={headFill}
                                         />
+                                      )}
+                                    </g>
+                                  );
+                                })}
 
-                                        {glyph.dotted && (
-                                          <circle
-                                            cx={nx + 10}
-                                            cy={p.diatonicStep % 2 === 0 ? ny - 2 : ny}
-                                            r={1.8}
-                                            fill={palette.ink}
-                                          />
-                                        )}
-                                      </g>
-                                    );
-                                  })}
-                                </g>
-                              );
-                            })}
-                          </g>
-                        );
-                      })}
+                                {/* Augmentation Dots (Space: centered; Line: shifted up 0.5*S) */}
+                                {dotPlacements.map((dot, di) => (
+                                  <circle
+                                    key={`dot_${di}`}
+                                    cx={dot.cx}
+                                    cy={dot.cy}
+                                    r={dot.r}
+                                    fill={palette.ink}
+                                    pointerEvents="none"
+                                  />
+                                ))}
+                              </g>
+                            );
+                          })}
+                        </g>
+                      ))}
 
                       {hasCursor && (
                         <line
@@ -1096,24 +1320,253 @@ export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
                     </g>
                   );
                 })}
+
+                {/* Ties (Bezier arcs curving away from stem side) */}
+                {systemTiePaths.map((tie) => (
+                  <path
+                    key={tie.key}
+                    d={tie.d}
+                    fill={palette.ink}
+                    pointerEvents="none"
+                  />
+                ))}
               </g>
             );
           })}
 
-          {tool === 'insert' && hoverPreview && (
+          {!exportOnly && tool === 'insert' && hoverPreview && (
             <g data-export-ignore="true" pointerEvents="none" opacity={0.45}>
               <ellipse
                 cx={hoverPreview.x}
                 cy={hoverPreview.y}
-                rx={5.8}
-                ry={4.1}
-                transform={`rotate(-18 ${hoverPreview.x} ${hoverPreview.y})`}
+                rx={ENGRAVING.noteheadWidth / 2}
+                ry={ENGRAVING.noteheadHeight / 2}
+                transform={`rotate(${ENGRAVING.noteheadTiltDeg} ${hoverPreview.x} ${hoverPreview.y})`}
                 fill="#F59E0B"
               />
             </g>
           )}
         </svg>
+  );
+};
+
+export const LayerSheetPage: React.FC<LayerSheetPageProps> = ({
+  project,
+  layer,
+  containerWidth,
+  defaultClefMode,
+  clefOverride: controlledClefOverride,
+  onChangeClefOverride,
+  keyFifths,
+  paperTheme,
+  tool,
+  insertDuration,
+  accidentalChoice,
+  selectedNoteId,
+  barsPerRowOverride,
+  rulerBeat,
+  playheadBeat,
+  isPlaying,
+  onChangeNotes,
+  onSelectNote,
+  onSetRulerBeat,
+  onAuditionNote,
+  onToggleMute,
+}) => {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const pdfSvgRef = useRef<SVGSVGElement | null>(null);
+  const [localClefOverride, setLocalClefOverride] = useState<ClefMode | 'inherit'>('inherit');
+  const [exportingPdf, setExportingPdf] = useState(false);
+
+  const clefOverride = controlledClefOverride ?? localClefOverride;
+  const setClefOverride = (mode: ClefMode | 'inherit') => {
+    if (onChangeClefOverride) {
+      onChangeClefOverride(mode);
+    } else {
+      setLocalClefOverride(mode);
+    }
+  };
+
+  const clefMode = resolveLayerClefMode(layer, defaultClefMode, clefOverride);
+  const totalBars = Math.max(1, Math.ceil(project.bars));
+
+  const layerNotesCount = useMemo(
+    () => project.notes.filter((n) => n.layerId === layer.id).length,
+    [project.notes, layer.id],
+  );
+
+  const svgWidth = Math.max(320, Math.min(1160, containerWidth - 28));
+  const barsPerRow = useMemo(
+    () => resolveBarsPerRow(barsPerRowOverride, svgWidth),
+    [barsPerRowOverride, svgWidth],
+  );
+
+  const pdfBarsPerRow = totalBars > 4 ? 4 : barsPerRow;
+  const pdfSvgWidth = totalBars > 4 ? 1120 : Math.max(760, svgWidth);
+
+  const handleDownloadSvg = () => {
+    if (!svgRef.current) return;
+    const clone = svgRef.current.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clone.querySelectorAll('[data-export-ignore="true"]').forEach((n) => n.remove());
+    const serializer = new XMLSerializer();
+    const svgString = serializer.serializeToString(clone);
+    const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeSong = (project.name || 'score').toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
+    const safeLayer = (layer.name || 'layer').toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
+    a.href = url;
+    a.download = `${safeSong}_${safeLayer}_sheet.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadPdf = async () => {
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    try {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      const targetSvg = pdfSvgRef.current ?? svgRef.current;
+      if (!targetSvg) return;
+      const safeSong = (project.name || 'score').toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
+      const safeLayer = (layer.name || 'layer').toLowerCase().replace(/[^a-z0-9_-]+/g, '_');
+      await exportSvgSheetsToPdf([targetSvg], `${safeSong}_${safeLayer}_sheet.pdf`);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const instName = getInstrumentDefinition(layer.instrumentId).name;
+  const effName = getEffectDefinition(layer.effectId).name;
+
+  return (
+    <section
+      aria-label={`${layer.name} Sheet`}
+      className="w-full max-w-[1160px] mx-auto rounded-2xl border border-white/[0.1] bg-[#131722] shadow-2xl overflow-hidden shrink-0"
+    >
+      {/* Layer Sheet Header Bar */}
+      <div className="px-3.5 sm:px-4 py-2.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2 bg-[#171C2A]">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span
+            className="w-3 h-3 rounded-full shrink-0"
+            style={{
+              backgroundColor: layer.locked
+                ? darkenHexColor(layer.color, 0.38)
+                : layer.color,
+            }}
+          />
+          <h2 className="text-sm font-semibold text-slate-100 truncate">
+            {layer.name}
+          </h2>
+          {layer.locked && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-semibold shrink-0">
+              <SvgLock className="w-3 h-3" />
+              Locked
+            </span>
+          )}
+          <span className="text-xs text-slate-400 truncate hidden sm:inline">
+            · {instName} · {effName} · {layerNotesCount} notes
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={layer.locked}
+            onClick={() => onToggleMute(layer.id, !layer.muted)}
+            title={layer.locked ? 'Layer is locked' : layer.muted ? 'Unmute Layer' : 'Mute Layer'}
+            className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 disabled:opacity-45 disabled:pointer-events-none cursor-pointer ${
+              layer.muted
+                ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
+            }`}
+          >
+            {layer.muted ? <SvgMute className="w-3.5 h-3.5" /> : <SvgVolume className="w-3.5 h-3.5" />}
+            <span className="hidden sm:inline">{layer.muted ? 'Muted' : 'Active'}</span>
+          </button>
+
+          <select
+            value={clefOverride}
+            onChange={(e) => setClefOverride(e.target.value as ClefMode | 'inherit')}
+            aria-label={`${layer.name} Clef`}
+            className="h-8 px-2 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-xs text-slate-200 cursor-pointer"
+          >
+            <option value="inherit">Clef: Auto ({getRecommendedClef(layer)})</option>
+            <option value="grand">Grand Staff</option>
+            <option value="treble">Treble Clef</option>
+            <option value="bass">Bass Clef</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={handleDownloadSvg}
+            title={`Export ${layer.name} SVG`}
+            className="h-8 px-2.5 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-xs font-medium text-slate-200 flex items-center gap-1.5 cursor-pointer"
+          >
+            <SvgDownload className="w-3.5 h-3.5 text-emerald-400" />
+            <span>SVG</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleDownloadPdf()}
+            disabled={exportingPdf}
+            title={`Export ${layer.name} PDF`}
+            className="h-8 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <SvgDownload className="w-3.5 h-3.5" />
+            <span>{exportingPdf ? '...' : 'PDF'}</span>
+          </button>
+        </div>
       </div>
+
+      {/* Engraved SVG Score for this Layer */}
+      <div className="overflow-x-auto flex justify-center p-2 sm:p-3 bg-[#0B0E14]/60">
+        <EngravedSheetSvg
+          svgRef={svgRef}
+          project={project}
+          layer={layer}
+          svgWidth={svgWidth}
+          barsPerRow={barsPerRow}
+          clefMode={clefMode}
+          keyFifths={keyFifths}
+          paperTheme={paperTheme}
+          tool={tool}
+          insertDuration={insertDuration}
+          accidentalChoice={accidentalChoice}
+          selectedNoteId={selectedNoteId}
+          rulerBeat={rulerBeat}
+          playheadBeat={playheadBeat}
+          isPlaying={isPlaying}
+          onChangeNotes={onChangeNotes}
+          onSelectNote={onSelectNote}
+          onSetRulerBeat={onSetRulerBeat}
+          onAuditionNote={onAuditionNote}
+        />
+      </div>
+
+      {/* Offscreen Print-Layout SVG (4 bars per row when bars > 4) */}
+      {exportingPdf && (
+        <div
+          className="fixed -left-[99999px] top-0 pointer-events-none opacity-0"
+          aria-hidden="true"
+        >
+          <EngravedSheetSvg
+            svgRef={pdfSvgRef}
+            project={project}
+            layer={layer}
+            svgWidth={pdfSvgWidth}
+            barsPerRow={pdfBarsPerRow}
+            clefMode={clefMode}
+            keyFifths={keyFifths}
+            paperTheme={paperTheme}
+            exportOnly
+          />
+        </div>
+      )}
     </section>
   );
 };

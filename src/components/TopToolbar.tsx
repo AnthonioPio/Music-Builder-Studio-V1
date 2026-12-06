@@ -7,6 +7,7 @@ import {
   SvgInstrument,
   SvgLoop,
   SvgMixerView,
+  SvgPause,
   SvgPianoView,
   SvgPlay,
   SvgReturn,
@@ -20,7 +21,9 @@ interface TopToolbarProps {
   viewMode: ViewMode;
   onChangeView: (view: ViewMode) => void;
   isPlaying: boolean;
+  isPaused: boolean;
   onTogglePlayStop: () => void;
+  onTogglePause: () => void;
   onReturn: () => void;
   loopEnabled: boolean;
   onToggleLoop: () => void;
@@ -150,7 +153,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   viewMode,
   onChangeView,
   isPlaying,
+  isPaused,
   onTogglePlayStop,
+  onTogglePause,
   onReturn,
   loopEnabled,
   onToggleLoop,
@@ -251,7 +256,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             type="button"
             onClick={onTogglePlayStop}
             disabled={isExporting}
-            title={isPlaying ? 'Stop and return (Space)' : 'Play from ruler / Point A (Space)'}
+            title={isPlaying ? 'Stop and return (Space)' : isPaused ? 'Resume from pause (Space)' : 'Play from ruler / Point A (Space)'}
             className={`min-h-[40px] min-w-[44px] sm:min-w-[82px] px-3 rounded-lg flex items-center justify-center gap-1.5 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               isPlaying
                 ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
@@ -260,6 +265,22 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           >
             {isPlaying ? <SvgStop className="w-4 h-4" /> : <SvgPlay className="w-4 h-4" />}
             <span className="hidden sm:inline">{isPlaying ? 'Stop' : 'Play'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onTogglePause}
+            disabled={isExporting || (!isPlaying && !isPaused)}
+            aria-pressed={isPaused}
+            title={isPaused ? 'Resume from paused beat' : 'Pause at current playhead'}
+            className={`min-h-[40px] min-w-[42px] px-2.5 rounded-lg border flex items-center justify-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-40 disabled:pointer-events-none ${
+              isPaused
+                ? 'bg-amber-500/20 border-amber-400/50 text-amber-300 hover:bg-amber-500/30'
+                : 'bg-[#1A202E] border-white/[0.08] text-slate-200 hover:bg-[#232B3E]'
+            }`}
+          >
+            <SvgPause className="w-4 h-4" />
+            <span className="hidden sm:inline">{isPaused ? 'Paused' : 'Pause'}</span>
           </button>
 
           <button
