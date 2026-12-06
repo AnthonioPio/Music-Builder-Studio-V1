@@ -13,7 +13,8 @@ import {
   playableOffsetToSongBeat,
   songBeatToPlayableOffset,
 } from '../constants/audioCatalog';
-import type { ProjectData } from '../types/music';
+import type { Layer, ProjectData } from '../types/music';
+import { SvgChevronDown, SvgLock, SvgMute, SvgVolume } from './Icons';
 
 interface PianoViewProps {
   project: ProjectData;
@@ -24,6 +25,7 @@ interface PianoViewProps {
   onSetRulerBeat: (beat: number) => void;
   onAuditionNote: (midi: number, layerId?: string) => void;
   onTogglePlayStop: () => void;
+  onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
 }
 
 type RangePreset = 'auto' | '3oct' | '4oct' | '5oct' | '6oct' | '7oct';
@@ -106,6 +108,7 @@ export const PianoView: React.FC<PianoViewProps> = ({
   onSetRulerBeat,
   onAuditionNote,
   onTogglePlayStop,
+  onUpdateLayer,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const waterfallCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -117,7 +120,27 @@ export const PianoView: React.FC<PianoViewProps> = ({
   const [layerFilterId, setLayerFilterId] = useState<string>('all');
   const [showNoteLabels, setShowNoteLabels] = useState<boolean>(true);
   const [showSections, setShowSections] = useState<boolean>(true);
+  const [muteMenuOpen, setMuteMenuOpen] = useState<boolean>(false);
   const [manualPressedMidis, setManualPressedMidis] = useState<Set<number>>(() => new Set());
+  const muteMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!muteMenuOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (muteMenuRef.current && !muteMenuRef.current.contains(e.target as Node)) {
+        setMuteMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMuteMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [muteMenuOpen]);
 
   const activeLayerFilterValid =
     layerFilterId === 'all' || project.layers.some((l) => l.id === layerFilterId);
@@ -912,25 +935,167 @@ export const PianoView: React.FC<PianoViewProps> = ({
           )}
         </div>
 
-        {/* Playable Timeline Scrubber */}
-        <div className="flex items-center gap-2.5 min-w-[200px] flex-1 max-w-[340px]">
-          <span className="text-[11px] text-slate-400 whitespace-nowrap">Scrub</span>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(0.25, totalPlayableBeats)}
-            step={0.0625}
-            value={Math.min(totalPlayableBeats, currentPlayableOffset)}
-            onChange={(e) => {
-              const offset = parseFloat(e.target.value);
-              onSetRulerBeat(playableOffsetToSongBeat(offset, segments));
-            }}
-            aria-label="Scrub playable timeline"
-            className="studio-slider flex-1"
-          />
-          <span className="text-[11px] font-mono-tabular text-slate-400 whitespace-nowrap">
-            {currentPlayableOffset.toFixed(1)}/{totalPlayableBeats.toFixed(1)}b
-          </span>
+        {/* Layer Mute Dropdown (just above Scrub) + Playable Timeline Scrubber */}
+        <div className="flex flex-col items-stretch sm:items-end gap-1.5 min-w-[220px] flex-1 max-w-[360px]">
+          <div ref={muteMenuRef} className="relative flex items-center justify-end w-full">
+            {(() => {
+              const mutedCount = project.layers.filter((l) => Boolean(l.muted)).length;
+              const activeCount = project.layers.length - mutedCount;
+              const unlockedLayers = project.layers.filter((l) => !l.locked);
+              const unlockedMutedCount = unlockedLayers.filter((l) => Boolean(l.muted)).length;
+
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setMuteMenuOpen((v) => !v)}
+                    aria-expanded={muteMenuOpen}
+                    aria-haspopup="menu"
+                    className={`h-7 px-2.5 rounded-md border text-[11px] font-medium flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                      muteMenuOpen
+                        ? 'bg-[#1A202E] border-amber-500/50 text-slate-100'
+                        : mutedCount > 0
+                          ? 'bg-[#0B0E14] hover:bg-[#1A202E] border-rose-500/35 text-slate-200'
+                          : 'bg-[#0B0E14] hover:bg-[#1A202E] border-white/[0.1] text-slate-200'
+                    }`}
+                  >
+                    {mutedCount > 0 ? (
+                      <SvgMute className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    ) : (
+                      <SvgVolume className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    )}
+                    <span>Mute Layers</span>
+                    <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-mono-tabular text-slate-300">
+                      {activeCount}/{project.layers.length} On
+                    </span>
+                    <SvgChevronDown
+                      className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                        muteMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {muteMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Layer mute controls"
+                      className="absolute right-0 top-full mt-1.5 w-72 rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl z-40 overflow-hidden"
+                    >
+                      <div className="px-3 py-2 border-b border-white/[0.08] bg-[#0E121B] flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-200">
+                          Layer Audio ({activeCount}/{project.layers.length} Active)
+                        </span>
+                        {unlockedLayers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const shouldUnmuteAll = unlockedMutedCount > 0;
+                              for (const l of unlockedLayers) {
+                                if (Boolean(l.muted) === shouldUnmuteAll) {
+                                  onUpdateLayer(l.id, { muted: !shouldUnmuteAll });
+                                }
+                              }
+                            }}
+                            className="text-[10px] font-semibold text-sky-300 hover:text-sky-200 cursor-pointer"
+                          >
+                            {unlockedMutedCount > 0 ? 'Unmute All' : 'Mute All'}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="max-h-[260px] overflow-y-auto studio-scroll p-1.5 space-y-1">
+                        {project.layers.map((layer) => {
+                          const isMuted = Boolean(layer.muted);
+                          const isLocked = Boolean(layer.locked);
+                          const dotColor = isMuted
+                            ? '#4B5563'
+                            : isLocked
+                              ? darkenHexColor(layer.color, 0.38)
+                              : layer.color;
+
+                          return (
+                            <button
+                              key={layer.id}
+                              type="button"
+                              role="menuitemcheckbox"
+                              aria-checked={!isMuted}
+                              disabled={isLocked}
+                              onClick={() => onUpdateLayer(layer.id, { muted: !isMuted })}
+                              title={
+                                isLocked
+                                  ? `${layer.name} is locked`
+                                  : isMuted
+                                    ? `Unmute ${layer.name}`
+                                    : `Mute ${layer.name}`
+                              }
+                              className={`w-full px-2.5 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:pointer-events-none ${
+                                isMuted
+                                  ? 'bg-[#191D26] border-slate-600/40 text-slate-400'
+                                  : 'bg-[#0B0E14] hover:bg-[#1A202E] border-white/[0.07] text-slate-100'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: dotColor }}
+                                />
+                                <span
+                                  className={`truncate font-medium ${
+                                    isMuted ? 'line-through text-slate-400' : 'text-slate-100'
+                                  }`}
+                                >
+                                  {layer.name}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {isLocked ? (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-amber-300">
+                                    <SvgLock className="w-3 h-3" />
+                                    Locked
+                                  </span>
+                                ) : isMuted ? (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-300">
+                                    <SvgMute className="w-3.5 h-3.5" />
+                                    Muted
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-300">
+                                    <SvgVolume className="w-3.5 h-3.5" />
+                                    On
+                                  </span>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+
+          <div className="flex items-center gap-2.5 w-full">
+            <span className="text-[11px] text-slate-400 whitespace-nowrap">Scrub</span>
+            <input
+              type="range"
+              min={0}
+              max={Math.max(0.25, totalPlayableBeats)}
+              step={0.0625}
+              value={Math.min(totalPlayableBeats, currentPlayableOffset)}
+              onChange={(e) => {
+                const offset = parseFloat(e.target.value);
+                onSetRulerBeat(playableOffsetToSongBeat(offset, segments));
+              }}
+              aria-label="Scrub playable timeline"
+              className="studio-slider flex-1"
+            />
+            <span className="text-[11px] font-mono-tabular text-slate-400 whitespace-nowrap">
+              {currentPlayableOffset.toFixed(1)}/{totalPlayableBeats.toFixed(1)}b
+            </span>
+          </div>
         </div>
       </div>
 

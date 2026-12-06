@@ -365,3 +365,20 @@ export const SvgFollowPlayhead: React.FC<IconProps> = ({ className = 'w-4 h-4' }
     <polyline points="9 9 12 12 9 15" />
   </svg>
 );
+
+export const SvgChevronDown: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <polyline points="6 9 12 15 18 9" />
+  </svg>
+);
+
+export const SvgTimeScale: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <path d="M4 5v14" />
+    <path d="M20 5v14" />
+    <path d="m8 12 3-3m-3 3 3 3" />
+    <path d="m16 12-3-3m3 3-3 3" />
+    <line x1="8" y1="12" x2="16" y2="12" />
+  </svg>
+);
+

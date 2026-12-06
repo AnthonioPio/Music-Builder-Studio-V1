@@ -672,6 +672,134 @@ export default function App() {
     [updateProject],
   );
 
+  const handleTimeScaleProject = useCallback(
+    (
+      rawFactor: number,
+      options: {
+        newBpm?: number;
+        scaleStructure: boolean;
+        snapStep?: number | null;
+      },
+    ) => {
+      const factor = Math.max(0.05, Math.min(16, rawFactor));
+      if (!Number.isFinite(factor)) return;
+
+      if (isPlaying) {
+        audioEngine.stopPlayback();
+        setIsPlaying(false);
+        setIsPaused(false);
+      }
+
+      const curr = projectRef.current;
+      handleRecordTimelineHistory(curr.notes);
+
+      const minNoteBeat = 0.03125;
+      const snap = options.snapStep && options.snapStep > 0 ? options.snapStep : null;
+      const roundToStep = (val: number, minVal: number) => {
+        const scaled = snap ? Math.round(val / snap) * snap : val;
+        return Number(Math.max(minVal, scaled).toFixed(5));
+      };
+
+      const scaleProjectData = (p: ProjectData): ProjectData => {
+        const scaledNotes: NoteItem[] = p.notes.map((n) => ({
+          ...n,
+          startBeat: roundToStep(n.startBeat * factor, 0),
+          duration: roundToStep(n.duration * factor, minNoteBeat),
+        }));
+
+        const maxNoteEndBeat = scaledNotes.reduce(
+          (max, n) => Math.max(max, n.startBeat + n.duration),
+          0,
+        );
+        const notesRequiredBars = Math.max(1, Math.ceil(maxNoteEndBeat / p.beatsPerBar));
+
+        let nextSections = p.sections;
+        let nextBarFades = p.barFades;
+        let nextIsolation = p.isolation;
+        let nextBars = Math.max(p.bars, notesRequiredBars);
+
+        if (options.scaleStructure) {
+          nextSections = p.sections.map((sec) => {
+            const barFrom = Math.max(1, Math.round((sec.barFrom - 1) * factor) + 1);
+            const barTo = Math.max(barFrom, Math.round(sec.barTo * factor));
+            return { ...sec, barFrom, barTo };
+          });
+
+          const fadeMap = new Map<number, BarFade>();
+          p.barFades.forEach((bf) => {
+            const mappedBar = Math.max(1, Math.round((bf.bar - 1) * factor) + 1);
+            const fadeInBeats = Math.max(
+              0.25,
+              Math.min(p.beatsPerBar, Number((bf.fadeInBeats * factor).toFixed(3))),
+            );
+            const fadeOutBeats = Math.max(
+              0.25,
+              Math.min(p.beatsPerBar, Number((bf.fadeOutBeats * factor).toFixed(3))),
+            );
+            const existing = fadeMap.get(mappedBar);
+            if (existing) {
+              fadeMap.set(mappedBar, {
+                bar: mappedBar,
+                fadeIn: existing.fadeIn || bf.fadeIn,
+                fadeInBeats: bf.fadeIn ? fadeInBeats : existing.fadeInBeats,
+                fadeOut: existing.fadeOut || bf.fadeOut,
+                fadeOutBeats: bf.fadeOut ? fadeOutBeats : existing.fadeOutBeats,
+              });
+            } else {
+              fadeMap.set(mappedBar, {
+                bar: mappedBar,
+                fadeIn: bf.fadeIn,
+                fadeInBeats,
+                fadeOut: bf.fadeOut,
+                fadeOutBeats,
+              });
+            }
+          });
+          nextBarFades = Array.from(fadeMap.values()).sort((a, b) => a.bar - b.bar);
+
+          const pointA = roundToStep(p.isolation.pointABeat * factor, 0);
+          const pointB = roundToStep(p.isolation.pointBBeat * factor, minNoteBeat);
+          nextIsolation = {
+            ...p.isolation,
+            pointABeat: pointA,
+            pointBBeat: Math.max(pointA + minNoteBeat, pointB),
+          };
+
+          const maxSectionBar = nextSections.reduce((m, s) => Math.max(m, s.barTo), 0);
+          nextBars = Math.max(1, Math.round(p.bars * factor), notesRequiredBars, maxSectionBar);
+        }
+
+        const nextBpm =
+          typeof options.newBpm === 'number' && Number.isFinite(options.newBpm)
+            ? Math.max(20, Math.min(400, Math.round(options.newBpm)))
+            : p.bpm;
+
+        return {
+          ...p,
+          bars: nextBars,
+          bpm: nextBpm,
+          notes: scaledNotes,
+          sections: nextSections,
+          barFades: nextBarFades,
+          isolation: nextIsolation,
+        };
+      };
+
+      const previewNext = scaleProjectData(curr);
+      updateProject(scaleProjectData);
+
+      const maxBeat = previewNext.bars * curr.beatsPerBar;
+      const targetRuler = options.scaleStructure
+        ? roundToStep(rulerBeat * factor, 0)
+        : rulerBeat;
+      const clampedRuler = Math.max(0, Math.min(maxBeat, targetRuler));
+      setRulerBeat(clampedRuler);
+      setPlayheadBeat(clampedRuler);
+      prePlayRulerBeatRef.current = clampedRuler;
+    },
+    [handleRecordTimelineHistory, isPlaying, rulerBeat, updateProject],
+  );
+
   // Effects & Instruments updates
   const handleUpdateLayerEffect = useCallback(
     (
@@ -1008,6 +1136,7 @@ export default function App() {
           onSetRulerBeat={handleSetRulerBeat}
           onAuditionNote={handleAuditionNote}
           onTogglePlayStop={handleTogglePlayStop}
+          onTimeScaleProject={handleTimeScaleProject}
         />
       )}
 
@@ -1057,6 +1186,7 @@ export default function App() {
           onSetRulerBeat={handleSetRulerBeat}
           onAuditionNote={handleAuditionNote}
           onTogglePlayStop={handleTogglePlayStop}
+          onUpdateLayer={handleUpdateLayer}
         />
       )}
 

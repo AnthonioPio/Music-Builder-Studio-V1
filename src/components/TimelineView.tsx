@@ -21,9 +21,10 @@ import type {
   TimelineTool,
 } from '../types/music';
 import { makeId } from '../utils/projectStorage';
-import { SvgFollowPlayhead, SvgInspector, SvgIsolation, SvgLock } from './Icons';
+import { SvgFollowPlayhead, SvgInspector, SvgIsolation, SvgLock, SvgTimeScale } from './Icons';
 import { TimelineFloatingToolbar } from './TimelineFloatingToolbar';
 import { InspectorTab, TimelineInspector } from './TimelineInspector';
+import { TimelineTimeScaleModal } from './TimelineTimeScaleModal';
 
 interface TimelineViewProps {
   bars: number;
@@ -65,6 +66,14 @@ interface TimelineViewProps {
   onSetRulerBeat: (beat: number) => void;
   onAuditionNote: (midi: number, layerId?: string) => void;
   onTogglePlayStop: () => void;
+  onTimeScaleProject: (
+    factor: number,
+    options: {
+      newBpm?: number;
+      scaleStructure: boolean;
+      snapStep?: number | null;
+    },
+  ) => void;
 }
 
 const RULER_HEIGHT = 48;
@@ -84,6 +93,7 @@ const SNAP_STEPS: Array<{ value: number; label: string }> = [
 
 export const TimelineView: React.FC<TimelineViewProps> = ({
   bars,
+  bpm,
   beatsPerBar,
   notes,
   onChangeNotes,
@@ -118,6 +128,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   onSetRulerBeat,
   onAuditionNote,
   onTogglePlayStop,
+  onTimeScaleProject,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rulerCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -141,6 +152,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   );
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('note');
+  const [timeScaleModalOpen, setTimeScaleModalOpen] = useState<boolean>(false);
 
   const [hoverCell, setHoverCell] = useState<{ midi: number | null; beat: number | null }>({
     midi: null,
@@ -1761,8 +1773,18 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             }`}
           />
 
-          {/* Compact Follow Ruler, Active Layer & Inspector Toggle Overlay (Top Right of Grid) */}
+          {/* Compact Scale/BPM, Follow Ruler, Active Layer & Inspector Toggle Overlay (Top Right of Grid) */}
           <div className="absolute top-2.5 right-2.5 z-10 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTimeScaleModalOpen(true)}
+              title="Proportionally shrink or stretch all project notes & BPM"
+              className="h-9 px-2.5 rounded-lg backdrop-blur-md border bg-[#131722]/90 border-white/[0.1] text-slate-200 hover:text-white hover:border-amber-400/50 text-xs font-medium flex items-center gap-1.5 shadow-lg transition-colors cursor-pointer"
+            >
+              <SvgTimeScale className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="hidden sm:inline">Scale / BPM</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setFollowPlayhead((v) => !v)}
@@ -1892,6 +1914,23 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         isolation={isolation}
         onUpdateIsolation={onUpdateIsolation}
         rulerBeat={rulerBeat}
+      />
+
+      <TimelineTimeScaleModal
+        isOpen={timeScaleModalOpen}
+        onClose={() => setTimeScaleModalOpen(false)}
+        currentBpm={bpm}
+        bars={bars}
+        beatsPerBar={beatsPerBar}
+        notes={notes}
+        layerCount={layers.length}
+        currentSnapStep={snapStep}
+        onApplyScale={(factor, options) => {
+          onTimeScaleProject(factor, options);
+          if (options.scaleStructure) {
+            setScrollX((prev) => Math.max(0, prev * factor));
+          }
+        }}
       />
     </div>
   );
