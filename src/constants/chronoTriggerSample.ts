@@ -5116,7 +5116,24 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
       "volume": 1,
       "muted": false,
       "hidden": false,
-      "locked": false
+      "locked": false,
+      "volumeEnvelope": [
+        {
+          "id": "vp_7euenl6",
+          "beat": 0,
+          "volume": 1
+        },
+        {
+          "id": "vp_y98nkdx",
+          "beat": 150.5,
+          "volume": 0.996
+        },
+        {
+          "id": "vp_nau4i4f",
+          "beat": 151.5,
+          "volume": 0
+        }
+      ]
     },
     {
       "id": "layer_49p9nq1",
@@ -5239,9 +5256,61 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
         }
       },
       "volume": 1,
-      "muted": false,
+      "muted": true,
       "hidden": false,
-      "locked": false
+      "locked": false,
+      "volumeEnvelope": [
+        {
+          "id": "vp_b2mnltg",
+          "beat": 0,
+          "volume": 0
+        },
+        {
+          "id": "vp_x9qjgnk",
+          "beat": 16,
+          "volume": 0
+        },
+        {
+          "id": "vp_7qfyx9v",
+          "beat": 16,
+          "volume": 0.996
+        },
+        {
+          "id": "vp_1thx0k5",
+          "beat": 47,
+          "volume": 1.003
+        },
+        {
+          "id": "vp_hgvm7yf",
+          "beat": 48,
+          "volume": 0
+        },
+        {
+          "id": "vp_03nswo1",
+          "beat": 79.5,
+          "volume": 0
+        },
+        {
+          "id": "vp_fa8r1qq",
+          "beat": 79.5,
+          "volume": 1.005
+        },
+        {
+          "id": "vp_vb3u1kl",
+          "beat": 93,
+          "volume": 0.999
+        },
+        {
+          "id": "vp_n8onhlw",
+          "beat": 96,
+          "volume": 0
+        },
+        {
+          "id": "vp_n1qiz92",
+          "beat": 152,
+          "volume": 0
+        }
+      ]
     },
     {
       "id": "layer_33jt6dj",
@@ -5364,9 +5433,41 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
         }
       },
       "volume": 1,
-      "muted": false,
+      "muted": true,
       "hidden": false,
-      "locked": false
+      "locked": false,
+      "volumeEnvelope": [
+        {
+          "id": "vp_5n3yy59",
+          "beat": 0,
+          "volume": 0
+        },
+        {
+          "id": "vp_u1m903r",
+          "beat": 48,
+          "volume": 0
+        },
+        {
+          "id": "vp_a3cr4ck",
+          "beat": 48,
+          "volume": 0.999
+        },
+        {
+          "id": "vp_vj8ru6e",
+          "beat": 95,
+          "volume": 1.003
+        },
+        {
+          "id": "vp_utav5pk",
+          "beat": 96,
+          "volume": 0
+        },
+        {
+          "id": "vp_pld3q05",
+          "beat": 152,
+          "volume": 0
+        }
+      ]
     },
     {
       "id": "layer_aww9iu3",
@@ -5489,14 +5590,24 @@ export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
         }
       },
       "volume": 1,
-      "muted": false,
+      "muted": true,
       "hidden": false,
       "locked": false,
       "volumeEnvelope": [
         {
           "id": "vp_96ne5f8",
           "beat": 0,
-          "volume": 1
+          "volume": 0
+        },
+        {
+          "id": "vp_0l20vu3",
+          "beat": 96,
+          "volume": 0
+        },
+        {
+          "id": "vp_824ewkw",
+          "beat": 96,
+          "volume": 1.004
         },
         {
           "id": "vp_q6lhjy2",
