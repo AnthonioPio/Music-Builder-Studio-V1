@@ -13,7 +13,15 @@ import {
   NoteDurationValue,
 } from '../utils/musicNotation';
 import { exportSvgSheetsToPdf } from '../utils/pdfExporter';
-import { SvgClear, SvgDownload, SvgDraw, SvgErase, SvgLock, SvgSelect } from './Icons';
+import {
+  SvgClear,
+  SvgDownload,
+  SvgDraw,
+  SvgErase,
+  SvgFollowPlayhead,
+  SvgLock,
+  SvgSelect,
+} from './Icons';
 import {
   EngravedSheetSvg,
   LayerSheetPage,
@@ -36,6 +44,7 @@ interface MusicSheetViewProps {
 
 export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
   project,
+  activeLayerId,
   onChangeNotes,
   onUpdateLayer,
   rulerBeat,
@@ -58,6 +67,7 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
   const [accidentalChoice, setAccidentalChoice] = useState<AccidentalChoice>('auto');
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [barsPerRowOverride, setBarsPerRowOverride] = useState<number | 'auto'>('auto');
+  const [followCurrentNote, setFollowCurrentNote] = useState<boolean>(true);
   const [exportingAllPdf, setExportingAllPdf] = useState(false);
 
   const totalBars = Math.max(1, Math.ceil(project.bars));
@@ -118,6 +128,102 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
     if (selectedSheetLayerId === 'all') return visibleLayers;
     return visibleLayers.filter((l) => l.id === selectedSheetLayerId);
   }, [selectedSheetLayerId, visibleLayers]);
+
+  const preferredFollowLayerId = useMemo(() => {
+    if (sheetsToRender.length === 0) return null;
+    if (selectedSheetLayerId !== 'all') return sheetsToRender[0].id;
+    const activeVisible = sheetsToRender.find((l) => l.id === activeLayerId && !l.muted);
+    if (activeVisible) return activeVisible.id;
+    return sheetsToRender.find((l) => !l.muted)?.id ?? sheetsToRender[0].id;
+  }, [activeLayerId, selectedSheetLayerId, sheetsToRender]);
+
+  // Keyboard shortcut (F) to toggle Follow Current Note
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        setFollowCurrentNote((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Smoothly follow the currently playing system & note in the score viewport
+  const lastFollowSysKeyRef = useRef<string | null>(null);
+  const wasFollowingActiveRef = useRef<boolean>(false);
+  const lastAutoScrollAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!isPlaying || !followCurrentNote || !preferredFollowLayerId) {
+      wasFollowingActiveRef.current = false;
+      lastFollowSysKeyRef.current = null;
+      return;
+    }
+
+    const wrap = scrollWrapRef.current;
+    if (!wrap) return;
+
+    const targetEl = wrap.querySelector<SVGLineElement>(
+      `[data-sheet-playhead="true"][data-sheet-layer-id="${preferredFollowLayerId}"]`,
+    );
+    if (!targetEl) return;
+
+    const sysKey = `${preferredFollowLayerId}_${targetEl.dataset.sheetSystemIdx ?? ''}`;
+    const sysChanged = lastFollowSysKeyRef.current !== sysKey;
+    const justActivated = !wasFollowingActiveRef.current;
+
+    const wrapRect = wrap.getBoundingClientRect();
+    const targetRect = targetEl.getBoundingClientRect();
+    const isOutOfView =
+      targetRect.top < wrapRect.top + 18 ||
+      targetRect.bottom > wrapRect.bottom - 18;
+
+    const now = performance.now();
+    const cooldownElapsed = now - lastAutoScrollAtRef.current > 450;
+
+    if (justActivated || sysChanged || (isOutOfView && cooldownElapsed)) {
+      const desiredOffsetInWrap =
+        targetRect.height > wrap.clientHeight * 0.65
+          ? Math.max(12, (wrap.clientHeight - targetRect.height) / 2)
+          : Math.max(16, Math.min(wrap.clientHeight * 0.24, 140));
+      const deltaY = targetRect.top - wrapRect.top - desiredOffsetInWrap;
+      const nextTop = Math.max(
+        0,
+        Math.min(wrap.scrollHeight - wrap.clientHeight, wrap.scrollTop + deltaY),
+      );
+      if (Math.abs(nextTop - wrap.scrollTop) > 6) {
+        wrap.scrollTo({ top: nextTop, behavior: 'smooth' });
+        lastAutoScrollAtRef.current = now;
+      }
+
+      // If the SVG container is narrower than the sheet (small mobile screens), scroll horizontally too
+      const hScroller = targetEl.closest('.overflow-x-auto') as HTMLElement | null;
+      if (hScroller && hScroller.scrollWidth > hScroller.clientWidth + 4) {
+        const hRect = hScroller.getBoundingClientRect();
+        if (targetRect.left < hRect.left + 24 || targetRect.right > hRect.right - 24) {
+          const deltaX = targetRect.left - hRect.left - hScroller.clientWidth * 0.35;
+          const nextLeft = Math.max(
+            0,
+            Math.min(hScroller.scrollWidth - hScroller.clientWidth, hScroller.scrollLeft + deltaX),
+          );
+          hScroller.scrollTo({ left: nextLeft, behavior: 'smooth' });
+        }
+      }
+
+      lastFollowSysKeyRef.current = sysKey;
+      wasFollowingActiveRef.current = true;
+    }
+  }, [isPlaying, followCurrentNote, playheadBeat, preferredFollowLayerId, barsPerRowOverride, containerWidth]);
 
   const layerMap = useMemo(
     () => new Map(project.layers.map((l) => [l.id, l])),
@@ -301,6 +407,25 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
         </select>
 
         <div className="flex items-center gap-1.5 ml-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => setFollowCurrentNote((v) => !v)}
+            aria-pressed={followCurrentNote}
+            title={
+              followCurrentNote
+                ? 'Follow current playing note: On (F)'
+                : 'Follow current playing note: Off (F)'
+            }
+            className={`h-9 px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+              followCurrentNote
+                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                : 'bg-[#1A202E] hover:bg-[#232B3E] border-white/[0.08] text-slate-300 hover:text-white'
+            }`}
+          >
+            <SvgFollowPlayhead className="w-3.5 h-3.5 shrink-0" />
+            <span>Follow Note</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setPaperTheme((t) => (t === 'paper' ? 'dark' : 'paper'))}

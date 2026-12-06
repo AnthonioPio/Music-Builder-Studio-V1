@@ -2,7 +2,7 @@ import type { ExportableSongJson } from '../types/music';
 
 export const CHRONO_TRIGGER_SAMPLE: ExportableSongJson = {
   "id": "proj_pb65p2j",
-  "name": "Chrono Trigger OST - Areange By: Anthonio Pio",
+  "name": "Chrono Trigger OST - Arranged By: Anthonio D. Pio",
   "bars": 76,
   "bpm": 160,
   "beatsPerBar": 4,

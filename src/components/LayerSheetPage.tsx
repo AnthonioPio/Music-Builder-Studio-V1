@@ -322,6 +322,7 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
           sectionText: '#92400E',
           isolationBg: 'rgba(14, 165, 233, 0.1)',
           playhead: isPlaying ? '#059669' : '#D97706',
+          activeNote: '#059669',
           selectRing: '#0284C7',
         }
       : {
@@ -334,6 +335,7 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
           sectionText: '#FCD34D',
           isolationBg: 'rgba(56, 189, 248, 0.14)',
           playhead: isPlaying ? '#10B981' : '#F59E0B',
+          activeNote: '#10B981',
           selectRing: '#38BDF8',
         };
 
@@ -1238,7 +1240,17 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
                                 {/* Noteheads */}
                                 {positionedNotes.map((pn) => {
                                   const isSelected = pn.seg.note.id === selectedNoteId;
-                                  const headFill = isSelected ? palette.selectRing : palette.ink;
+                                  const isCurrentPlayingNote =
+                                    !exportOnly &&
+                                    isPlaying &&
+                                    !layer.muted &&
+                                    activeBeat >= pn.seg.startBeat - 0.02 &&
+                                    activeBeat < pn.seg.startBeat + pn.seg.duration - 0.01;
+                                  const headFill = isSelected
+                                    ? palette.selectRing
+                                    : isCurrentPlayingNote
+                                      ? palette.activeNote
+                                      : palette.ink;
                                   return (
                                     <g
                                       key={pn.seg.segmentId}
@@ -1249,6 +1261,19 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
                                           : (e) => handleNoteTap(e, pn.seg.note)
                                       }
                                     >
+                                      {isCurrentPlayingNote && !isSelected && (
+                                        <circle
+                                          data-export-ignore="true"
+                                          cx={pn.nx}
+                                          cy={pn.ny}
+                                          r={1.15 * S}
+                                          fill="none"
+                                          stroke={palette.activeNote}
+                                          strokeWidth="1.6"
+                                          opacity={0.75}
+                                        />
+                                      )}
+
                                       {isSelected && (
                                         <circle
                                           cx={pn.nx}
@@ -1308,6 +1333,9 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
                       {hasCursor && (
                         <line
                           data-export-ignore="true"
+                          data-sheet-playhead={!exportOnly ? 'true' : undefined}
+                          data-sheet-layer-id={!exportOnly ? layer.id : undefined}
+                          data-sheet-system-idx={!exportOnly ? String(sysIdx) : undefined}
                           x1={cursorX}
                           y1={trebleTopY - 12}
                           x2={cursorX}

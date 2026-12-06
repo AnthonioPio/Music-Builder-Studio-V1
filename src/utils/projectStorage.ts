@@ -12,6 +12,7 @@ import { syncToneGraphWithLayers } from './toneGraph';
 const STORAGE_KEY = 'cadence_studio_projects_v1';
 const ACTIVE_ID_KEY = 'cadence_studio_active_project_v1';
 const SAMPLE_SEED_KEY = 'cadence_studio_sample_ct_seeded_v1';
+const DEFAULT_BLANK_MIGRATION_KEY = 'cadence_studio_blank_default_v1';
 
 export function makeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
@@ -21,55 +22,68 @@ export function loadSavedProjects(): ProjectData[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const sample = normalizeProject(CHRONO_TRIGGER_SAMPLE);
       const blank = createInitialProject();
-      saveAllProjects([sample, blank], sample.id);
-      localStorage.setItem(SAMPLE_SEED_KEY, '1');
-      return [sample, blank];
+      saveAllProjects([blank], blank.id);
+      localStorage.setItem(DEFAULT_BLANK_MIGRATION_KEY, '1');
+      return [blank];
     }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
       let loaded = parsed.map(normalizeProject);
       let didUpdate = false;
-      if (localStorage.getItem(SAMPLE_SEED_KEY) !== '1') {
-        const sample = normalizeProject(CHRONO_TRIGGER_SAMPLE);
-        const existingIdx = loaded.findIndex((p) => p.id === sample.id);
-        if (existingIdx >= 0) {
-          loaded = loaded.map((p, idx) => (idx === existingIdx ? sample : p));
-        } else {
-          loaded = [sample, ...loaded];
-        }
-        saveAllProjects(loaded, sample.id);
-        localStorage.setItem(SAMPLE_SEED_KEY, '1');
-        didUpdate = true;
-      } else {
-        const sampleIdx = loaded.findIndex(
-          (p) => p.id === CHRONO_TRIGGER_SAMPLE.id && p.name === 'Chrono Trigger OST',
-        );
-        if (sampleIdx >= 0) {
-          loaded = loaded.map((p, idx) =>
-            idx === sampleIdx ? { ...p, name: CHRONO_TRIGGER_SAMPLE.name } : p,
-          );
+      let nextActiveId: string | undefined;
+
+      if (localStorage.getItem(DEFAULT_BLANK_MIGRATION_KEY) !== '1') {
+        const wasSampleSeeded = localStorage.getItem(SAMPLE_SEED_KEY) === '1';
+        const activeStored = localStorage.getItem(ACTIVE_ID_KEY);
+        if (wasSampleSeeded || activeStored === CHRONO_TRIGGER_SAMPLE.id) {
+          loaded = loaded.filter((p) => p.id !== CHRONO_TRIGGER_SAMPLE.id);
+          let blankTarget = loaded.find((p) => p.notes.length === 0);
+          if (!blankTarget) {
+            blankTarget = {
+              ...createInitialProject(),
+              id: loaded.some((p) => p.id === 'proj_1cz8v9l') ? makeId('proj') : 'proj_1cz8v9l',
+              notes: [],
+              updatedAt: Date.now(),
+            };
+            loaded = [blankTarget, ...loaded];
+          }
+          nextActiveId = blankTarget.id;
           didUpdate = true;
         }
+        localStorage.setItem(DEFAULT_BLANK_MIGRATION_KEY, '1');
       }
+
+      const sampleIdx = loaded.findIndex(
+        (p) =>
+          p.id === CHRONO_TRIGGER_SAMPLE.id &&
+          (p.name === 'Chrono Trigger OST' ||
+            p.name === 'Chrono Trigger OST - Areange By: Anthonio Pio' ||
+            p.name === 'Chrono Trigger OST - Arrange by: Anthonio D. Pio'),
+      );
+      if (sampleIdx >= 0) {
+        loaded = loaded.map((p, idx) =>
+          idx === sampleIdx ? { ...p, name: CHRONO_TRIGGER_SAMPLE.name } : p,
+        );
+        didUpdate = true;
+      }
+
       if (didUpdate) {
-        saveAllProjects(loaded);
+        saveAllProjects(loaded, nextActiveId);
       }
       return loaded;
     }
   } catch {
     // fallback
   }
-  const sample = normalizeProject(CHRONO_TRIGGER_SAMPLE);
   const blank = createInitialProject();
-  saveAllProjects([sample, blank], sample.id);
+  saveAllProjects([blank], blank.id);
   try {
-    localStorage.setItem(SAMPLE_SEED_KEY, '1');
+    localStorage.setItem(DEFAULT_BLANK_MIGRATION_KEY, '1');
   } catch {
     // ignore storage errors
   }
-  return [sample, blank];
+  return [blank];
 }
 
 export function saveAllProjects(projects: ProjectData[], activeId?: string): void {

@@ -303,12 +303,7 @@ export function createInitialProject(): ProjectData {
     bars: 16,
     bpm: 120,
     beatsPerBar: 4,
-    notes: [
-      { id: 'n_vt2fd86', midi: 60, startBeat: 0, duration: 1, velocity: 0.85, layerId: 'layer_main' },
-      { id: 'n_v8c9bq9', midi: 64, startBeat: 1, duration: 1, velocity: 0.85, layerId: 'layer_main' },
-      { id: 'n_v3k8m12', midi: 67, startBeat: 2, duration: 1, velocity: 0.85, layerId: 'layer_main' },
-      { id: 'n_v7x1p44', midi: 72, startBeat: 3, duration: 1, velocity: 0.9, layerId: 'layer_main' },
-    ],
+    notes: [],
     layers: [createDefaultLayer()],
     sections: [
       {
