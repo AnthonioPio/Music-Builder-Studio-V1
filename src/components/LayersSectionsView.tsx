@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  EFFECTS,
   INSTRUMENTS,
   LAYER_COLORS,
   SECTION_COLORS,
@@ -9,12 +8,13 @@ import {
   normalizeHexColor,
 } from '../constants/audioCatalog';
 import type {
-  CustomToneEffect,
   Layer,
   NoteItem,
   Section,
 } from '../types/music';
 import {
+  SvgArrowDown,
+  SvgArrowUp,
   SvgCheck,
   SvgClear,
   SvgCopy,
@@ -33,17 +33,16 @@ interface LayersSectionsViewProps {
   beatsPerBar: number;
   notes: NoteItem[];
   layers: Layer[];
-  customEffects?: CustomToneEffect[];
   activeLayerId: string;
   onSelectActiveLayer: (id: string) => void;
   onAddLayer: () => void;
   onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
   onCopyLayer: (id: string) => void;
   onDeleteLayer: (id: string) => void;
-  onOpenLayerEffects: (layerId: string) => void;
   sections: Section[];
   onAddSection: (barFrom?: number, barTo?: number) => void;
   onUpdateSection: (id: string, patch: Partial<Section>) => void;
+  onMoveSection: (id: string, direction: 'up' | 'down') => void;
   onCopySection: (id: string, targetBar: number) => void;
   onDeleteSection: (id: string) => void;
   onJumpToBar: (bar: number) => void;
@@ -59,17 +58,16 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
   beatsPerBar,
   notes,
   layers,
-  customEffects = [],
   activeLayerId,
   onSelectActiveLayer,
   onAddLayer,
   onUpdateLayer,
   onCopyLayer,
   onDeleteLayer,
-  onOpenLayerEffects,
   sections,
   onAddSection,
   onUpdateSection,
+  onMoveSection,
   onCopySection,
   onDeleteSection,
   onJumpToBar,
@@ -285,11 +283,6 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                     ? darkenHexColor(layer.color, 0.38)
                     : layer.color;
 
-                const effName =
-                  layer.effectId === 'custom' && layer.customEffectId
-                    ? customEffects.find((c) => c.id === layer.customEffectId)?.name ?? 'Custom FX'
-                    : EFFECTS.find((e) => e.id === layer.effectId)?.name ?? 'No Effect';
-
                 const unhiddenCount = unhiddenNotesByLayer.get(layer.id)?.length ?? 0;
                 const totalCount = totalNotesByLayer.get(layer.id) ?? 0;
 
@@ -422,8 +415,8 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Instrument & Tone FX */}
-                    <div className="grid grid-cols-2 gap-2">
+                    {/* Instrument Selector (Tone FX handled in Tone Mixer View) */}
+                    <div>
                       <select
                         disabled={isLocked}
                         value={layer.instrumentId}
@@ -433,7 +426,7 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                           })
                         }
                         aria-label={`Instrument for ${layer.name}`}
-                        className="h-8 px-2 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-[11px] text-slate-200 focus:outline-none disabled:opacity-45"
+                        className="w-full h-8 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-[11px] text-slate-200 focus:outline-none disabled:opacity-45"
                       >
                         {INSTRUMENTS.map((inst) => (
                           <option key={inst.id} value={inst.id}>
@@ -441,16 +434,6 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                           </option>
                         ))}
                       </select>
-
-                      <button
-                        type="button"
-                        disabled={isLocked}
-                        onClick={() => onOpenLayerEffects(layer.id)}
-                        className="h-8 px-2.5 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-[11px] text-sky-300 truncate text-left disabled:opacity-45 disabled:pointer-events-none cursor-pointer"
-                        title="Configure Layer Tone Effect"
-                      >
-                        FX: {effName}
-                      </button>
                     </div>
 
                     {/* Bottom Row: Select Unhidden Notes + Duplicate + Delete */}
@@ -594,7 +577,7 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                   </button>
                 </div>
               ) : (
-                sections.map((sec) => {
+                sections.map((sec, secIdx) => {
                   const defaultCopyDest = Math.min(maxBar, sec.barTo + 1);
                   const destBar = copyTargetBars[sec.id] ?? defaultCopyDest;
                   const isEnabled = sec.enabled !== false;
@@ -619,8 +602,32 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                                 : 'bg-[#131722] border-white/[0.06] opacity-80'
                       }`}
                     >
-                      {/* Top Row: Color Indicator + Name + Lock + Hide + Go + Delete */}
+                      {/* Top Row: Reorder + Color Indicator + Name + Lock + Hide + Go + Delete */}
                       <div className="flex items-center gap-1.5">
+                        {sections.length > 1 && (
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={secIdx === 0}
+                              onClick={() => onMoveSection(sec.id, 'up')}
+                              title="Move section up"
+                              aria-label={`Move ${sec.name} up`}
+                              className="w-7 h-9 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-slate-300 hover:text-white flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                            >
+                              <SvgArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={secIdx === sections.length - 1}
+                              onClick={() => onMoveSection(sec.id, 'down')}
+                              title="Move section down"
+                              aria-label={`Move ${sec.name} down`}
+                              className="w-7 h-9 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-slate-300 hover:text-white flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                            >
+                              <SvgArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                         <span
                           className={`w-3.5 h-3.5 rounded-sm shrink-0 transition-opacity ${
                             isEnabled && !isSkipped && !isHidden ? 'opacity-100' : 'opacity-35'

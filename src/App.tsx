@@ -2,8 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio/AudioEngine';
 import { sampleEngine } from './audio/samples/sampleEngine';
 import { ClearConfirmModal } from './components/ClearConfirmModal';
-import { EffectsModal } from './components/EffectsModal';
-import { InstrumentsModal } from './components/InstrumentsModal';
+import { GuitarView } from './components/GuitarView';
 import { JsonModal } from './components/JsonModal';
 import { LayersSectionsView } from './components/LayersSectionsView';
 import { MusicSheetView } from './components/MusicSheetView';
@@ -19,13 +18,9 @@ import {
   SECTION_COLORS,
   createDefaultLayer,
   createInitialProject,
-  getEffectDefinition,
-  getInstrumentDefinition,
 } from './constants/audioCatalog';
 import type {
-  EffectId,
   ExportableSongJson,
-  InstrumentId,
   IsolationRange,
   Layer,
   NoteItem,
@@ -67,9 +62,6 @@ export default function App() {
   const prePlayRulerBeatRef = useRef(0);
 
   // Modals state
-  const [effectsOpen, setEffectsOpen] = useState(false);
-  const [instrumentsOpen, setInstrumentsOpen] = useState(false);
-  const [modalTargetLayerId, setModalTargetLayerId] = useState<string>(activeLayerId);
   const [jsonOpen, setJsonOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -115,7 +107,6 @@ export default function App() {
     if (!project.layers.some((l) => l.id === activeLayerId)) {
       const firstId = project.layers[0]?.id ?? 'layer_main';
       setActiveLayerId(firstId);
-      setModalTargetLayerId(firstId);
     }
   }, [project.layers, activeLayerId]);
 
@@ -275,7 +266,8 @@ export default function App() {
       const layer =
         project.layers.find((l) => l.id === (layerId ?? activeLayerId)) ?? project.layers[0];
       if (!layer) return;
-      void audioEngine.auditionNote(midi, layer, project.masterVolume, 0.45, project);
+      const effectiveMaster = project.masterMuted ? 0 : project.masterVolume;
+      void audioEngine.auditionNote(midi, layer, effectiveMaster, 0.45, project);
     },
     [activeLayerId, project],
   );
@@ -605,6 +597,22 @@ export default function App() {
     [updateProject],
   );
 
+  const handleMoveSection = useCallback(
+    (id: string, direction: 'up' | 'down') => {
+      updateProject((p) => {
+        const idx = p.sections.findIndex((s) => s.id === id);
+        if (idx === -1) return p;
+        const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+        if (targetIdx < 0 || targetIdx >= p.sections.length) return p;
+        const nextSections = [...p.sections];
+        const [moved] = nextSections.splice(idx, 1);
+        nextSections.splice(targetIdx, 0, moved);
+        return { ...p, sections: nextSections };
+      });
+    },
+    [updateProject],
+  );
+
   const handleCopySection = useCallback(
     (id: string, targetBar: number) => {
       const sec = project.sections.find((s) => s.id === id);
@@ -780,39 +788,7 @@ export default function App() {
     [handleRecordTimelineHistory, isPlaying, rulerBeat, updateProject],
   );
 
-  // Effects & Instruments updates
-  const handleUpdateLayerEffect = useCallback(
-    (
-      layerId: string,
-      effectId: EffectId,
-      enabled: boolean,
-      paramKey?: string,
-      paramValue?: number | boolean,
-    ) => {
-      updateProject((p) => ({
-        ...p,
-        layers: p.layers.map((l) => {
-          if (l.id !== layerId) return l;
-          const nextParams = { ...l.effectParams };
-          if (paramKey !== undefined && paramValue !== undefined) {
-            nextParams[effectId] = {
-              ...nextParams[effectId],
-              [paramKey]: paramValue,
-            };
-          }
-          return {
-            ...l,
-            effectId,
-            customEffectId: effectId === 'custom' ? l.customEffectId : undefined,
-            effectEnabled: enabled,
-            effectParams: nextParams,
-          };
-        }),
-      }));
-    },
-    [updateProject],
-  );
-
+  // Custom effect helpers
   const handleDeleteCustomEffect = useCallback(
     (customEffectId: string) => {
       updateProject((p) => ({
@@ -862,13 +838,6 @@ export default function App() {
     [updateProject],
   );
 
-  const handleSelectInstrument = useCallback(
-    (layerId: string, instrumentId: InstrumentId) => {
-      handleUpdateLayer(layerId, { instrumentId });
-    },
-    [handleUpdateLayer],
-  );
-
   // JSON Import
   const handleImportJsonText = useCallback(
     (rawText: string): string | null => {
@@ -906,8 +875,6 @@ export default function App() {
     audioEngine.stopPlayback();
     setIsPlaying(false);
     setIsPaused(false);
-    setEffectsOpen(false);
-    setInstrumentsOpen(false);
     setJsonOpen(false);
     setProjectsOpen(false);
 
@@ -1023,17 +990,6 @@ export default function App() {
     [activeProjectId, projects],
   );
 
-  const activeLayer = project.layers.find((l) => l.id === activeLayerId) ?? project.layers[0];
-  const activeEffectLabel = activeLayer
-    ? activeLayer.effectId === 'custom' && activeLayer.customEffectId
-      ? project.customEffects?.find((c) => c.id === activeLayer.customEffectId)?.name ??
-        'Custom Tone FX'
-      : getEffectDefinition(activeLayer.effectId).name
-    : 'No Effect';
-  const activeInstrumentLabel = activeLayer
-    ? getInstrumentDefinition(activeLayer.instrumentId).name
-    : 'Piano';
-
   const safeWavFileName = `${(project.name || 'song').toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}.wav`;
 
   const activeTimelineHistory = timelineHistoryMap[project.id];
@@ -1062,16 +1018,6 @@ export default function App() {
         onChangeBpm={(bpm) => updateProject((p) => ({ ...p, bpm }))}
         beatsPerBar={project.beatsPerBar}
         onChangeBeatsPerBar={(beatsPerBar) => updateProject((p) => ({ ...p, beatsPerBar }))}
-        activeEffectLabel={activeEffectLabel}
-        activeInstrumentLabel={activeInstrumentLabel}
-        onOpenEffects={() => {
-          setModalTargetLayerId(activeLayerId);
-          setEffectsOpen(true);
-        }}
-        onOpenInstruments={() => {
-          setModalTargetLayerId(activeLayerId);
-          setInstrumentsOpen(true);
-        }}
         onOpenProjects={() => setProjectsOpen(true)}
         onClearAll={() => setClearConfirmOpen(true)}
         isExporting={wavStatus === 'rendering'}
@@ -1115,20 +1061,16 @@ export default function App() {
           beatsPerBar={project.beatsPerBar}
           notes={project.notes}
           layers={project.layers}
-          customEffects={project.customEffects ?? []}
           activeLayerId={activeLayerId}
           onSelectActiveLayer={setActiveLayerId}
           onAddLayer={handleAddLayer}
           onUpdateLayer={handleUpdateLayer}
           onCopyLayer={handleCopyLayer}
           onDeleteLayer={handleDeleteLayer}
-          onOpenLayerEffects={(lid) => {
-            setModalTargetLayerId(lid);
-            setEffectsOpen(true);
-          }}
           sections={project.sections}
           onAddSection={handleAddSection}
           onUpdateSection={handleUpdateSection}
+          onMoveSection={handleMoveSection}
           onCopySection={handleCopySection}
           onDeleteSection={handleDeleteSection}
           onJumpToBar={(bar) => {
@@ -1184,6 +1126,12 @@ export default function App() {
           onChangeMasterVolume={(masterVolume) =>
             updateProject((p) => ({ ...p, masterVolume }))
           }
+          onToggleMasterVolumeLock={() =>
+            updateProject((p) => ({ ...p, masterVolumeLocked: !p.masterVolumeLocked }))
+          }
+          onToggleMasterMute={() =>
+            updateProject((p) => ({ ...p, masterMuted: !p.masterMuted }))
+          }
           onUpdateLayer={handleUpdateLayer}
           onUpdateSection={handleUpdateSection}
           onAddSection={handleAddSection}
@@ -1204,35 +1152,21 @@ export default function App() {
         />
       )}
 
+      {viewMode === 'guitar' && (
+        <GuitarView
+          project={project}
+          activeLayerId={activeLayerId}
+          rulerBeat={rulerBeat}
+          playheadBeat={playheadBeat}
+          isPlaying={isPlaying}
+          onSetRulerBeat={handleSetRulerBeat}
+          onAuditionNote={handleAuditionNote}
+          onTogglePlayStop={handleTogglePlayStop}
+          onUpdateLayer={handleUpdateLayer}
+        />
+      )}
+
       {/* Modals */}
-      <EffectsModal
-        isOpen={effectsOpen}
-        onClose={() => setEffectsOpen(false)}
-        layers={project.layers}
-        customEffects={project.customEffects ?? []}
-        targetLayerId={modalTargetLayerId}
-        onSelectTargetLayer={setModalTargetLayerId}
-        onUpdateLayerEffect={handleUpdateLayerEffect}
-        onApplyCustomEffectToLayer={handleApplyCustomEffectToLayer}
-        onDeleteCustomEffect={handleDeleteCustomEffect}
-        onAuditionNote={(midi, lid) => handleAuditionNote(midi, lid)}
-      />
-
-      <InstrumentsModal
-        isOpen={instrumentsOpen}
-        onClose={() => setInstrumentsOpen(false)}
-        layers={project.layers}
-        customEffects={project.customEffects ?? []}
-        targetLayerId={modalTargetLayerId}
-        onSelectTargetLayer={setModalTargetLayerId}
-        onSelectInstrument={handleSelectInstrument}
-        onUpdateLayerEffect={(lid, effId, enabled) =>
-          handleUpdateLayerEffect(lid, effId, enabled)
-        }
-        onApplyCustomEffectToLayer={handleApplyCustomEffectToLayer}
-        onAuditionNote={(midi, lid) => handleAuditionNote(midi, lid)}
-      />
-
       <JsonModal
         isOpen={jsonOpen}
         onClose={() => setJsonOpen(false)}

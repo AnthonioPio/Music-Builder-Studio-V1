@@ -309,7 +309,8 @@ export class StudioAudioEngine {
     }
 
     if (this.activeSessionMaster && this.ctx) {
-      this.activeSessionMaster.gain.setTargetAtTime(project.masterVolume, this.ctx.currentTime, 0.02);
+      const effectiveMaster = project.masterMuted ? 0 : project.masterVolume;
+      this.activeSessionMaster.gain.setTargetAtTime(effectiveMaster, this.ctx.currentTime, 0.02);
     }
     for (const layer of project.layers) {
       const node = this.activeLayerNodes.get(layer.id);
@@ -408,7 +409,7 @@ export class StudioAudioEngine {
     const now = ctx.currentTime + 0.005;
 
     const master = ctx.createGain();
-    master.gain.value = project.masterVolume;
+    master.gain.value = project.masterMuted ? 0 : project.masterVolume;
     master.connect(ctx.destination);
 
     const eff = buildCustomEffectChain(
@@ -446,7 +447,7 @@ export class StudioAudioEngine {
     const now = ctx.currentTime + 0.005;
 
     const master = ctx.createGain();
-    master.gain.value = project.masterVolume;
+    master.gain.value = project.masterMuted ? 0 : project.masterVolume;
     master.connect(ctx.destination);
 
     if (project.toneGraph && project.toneGraph.nodes.length > 0) {
@@ -807,7 +808,7 @@ export class StudioAudioEngine {
     this.teardownSessionGraph();
     this.lastLiveRoutingSignature = this.getRoutingSignature(project);
     const master = ctx.createGain();
-    master.gain.value = project.masterVolume;
+    master.gain.value = project.masterMuted ? 0 : project.masterVolume;
     master.connect(ctx.destination);
     this.activeSessionMaster = master;
 
@@ -1037,7 +1038,7 @@ export class StudioAudioEngine {
       await sampleEngine.ensureProjectSamplesLoaded(project, offlineCtx, { activeOnly: true });
 
       const masterGain = offlineCtx.createGain();
-      masterGain.gain.value = project.masterVolume;
+      masterGain.gain.value = project.masterMuted ? 0 : project.masterVolume;
       masterGain.connect(offlineCtx.destination);
 
       onProgress(35);

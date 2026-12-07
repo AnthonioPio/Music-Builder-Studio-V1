@@ -16,6 +16,7 @@ import {
   SvgLock,
   SvgMute,
   SvgPlus,
+  SvgUnlock,
   SvgVolume,
   SvgVolumeMixerView,
 } from './Icons';
@@ -30,6 +31,8 @@ interface VolumeMixerViewProps {
   playheadBeat: number;
   isPlaying: boolean;
   onChangeMasterVolume: (vol: number) => void;
+  onToggleMasterVolumeLock: () => void;
+  onToggleMasterMute: () => void;
   onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
   onUpdateSection: (id: string, patch: Partial<Section>) => void;
   onAddSection: (barFrom?: number, barTo?: number) => void;
@@ -42,6 +45,8 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
   playheadBeat,
   isPlaying,
   onChangeMasterVolume,
+  onToggleMasterVolumeLock,
+  onToggleMasterMute,
   onUpdateLayer,
   onUpdateSection,
   onAddSection,
@@ -224,19 +229,69 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
               <section className="bg-[#131722] rounded-2xl border border-white/[0.08] p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-100">Master Volume</h3>
+                    <div className="flex items-center gap-1.5">
+                      <h3 className="text-sm font-semibold text-slate-100">Master Volume</h3>
+                      {project.masterVolumeLocked && (
+                        <SvgLock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      )}
+                    </div>
                     <p className="text-xs text-slate-400">
                       Controls overall output level across all layers, sections, and WAV export.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-base font-mono-tabular font-bold text-amber-300">
-                      {Math.round(project.masterVolume * 100)}%
+                      {project.masterMuted ? 'Muted' : `${Math.round(project.masterVolume * 100)}%`}
                     </span>
                     <button
                       type="button"
+                      onClick={onToggleMasterMute}
+                      aria-pressed={Boolean(project.masterMuted)}
+                      title={project.masterMuted ? 'Unmute master output' : 'Mute master output'}
+                      className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1 cursor-pointer ${
+                        project.masterMuted
+                          ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
+                          : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {project.masterMuted ? (
+                        <SvgMute className="w-3.5 h-3.5" />
+                      ) : (
+                        <SvgVolume className="w-3.5 h-3.5" />
+                      )}
+                      <span>{project.masterMuted ? 'Muted' : 'Mute'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onToggleMasterVolumeLock}
+                      aria-pressed={Boolean(project.masterVolumeLocked)}
+                      title={
+                        project.masterVolumeLocked
+                          ? 'Unlock master volume'
+                          : 'Lock master volume (mute remains active)'
+                      }
+                      aria-label={
+                        project.masterVolumeLocked
+                          ? 'Unlock master volume'
+                          : 'Lock master volume'
+                      }
+                      className={`h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
+                        project.masterVolumeLocked
+                          ? 'bg-amber-500/20 border-amber-500/45 text-amber-300'
+                          : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {project.masterVolumeLocked ? (
+                        <SvgLock className="w-3.5 h-3.5" />
+                      ) : (
+                        <SvgUnlock className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(project.masterVolumeLocked)}
                       onClick={() => onChangeMasterVolume(0.85)}
-                      className="h-8 px-2.5 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.08] text-xs text-slate-300 cursor-pointer"
+                      className="h-8 px-2.5 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.08] text-xs text-slate-300 cursor-pointer disabled:opacity-40 disabled:pointer-events-none"
                     >
                       Reset 85%
                     </button>
@@ -246,16 +301,18 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                 <div className="flex items-center gap-3">
                   <input
                     type="range"
+                    disabled={Boolean(project.masterVolumeLocked)}
                     min={0}
                     max={1.2}
                     step={0.01}
                     value={project.masterVolume}
                     onChange={(e) => onChangeMasterVolume(parseFloat(e.target.value))}
                     aria-label="Master Volume"
-                    className="studio-slider flex-1"
+                    className="studio-slider flex-1 disabled:opacity-45"
                   />
                   <input
                     type="number"
+                    disabled={Boolean(project.masterVolumeLocked)}
                     min={0}
                     max={120}
                     step={1}
@@ -267,7 +324,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                       }
                     }}
                     aria-label="Master Volume Percentage"
-                    className="w-16 h-9 px-2 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-xs font-mono-tabular text-right text-amber-300"
+                    className="w-16 h-9 px-2 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-xs font-mono-tabular text-right text-amber-300 disabled:opacity-45"
                   />
                 </div>
               </section>
@@ -289,7 +346,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {project.layers.map((layer) => {
-                    const isLocked = Boolean(layer.locked);
+                    const isVolLocked = Boolean(layer.locked || layer.volumeLocked);
                     const isMuted = Boolean(layer.muted);
                     const instName = getInstrumentDefinition(layer.instrumentId).name;
                     const envCount = layer.volumeEnvelope?.length ?? 0;
@@ -310,7 +367,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                                 <span className="text-xs font-semibold text-slate-100 truncate">
                                   {layer.name}
                                 </span>
-                                {isLocked && (
+                                {isVolLocked && (
                                   <SvgLock className="w-3 h-3 text-amber-400 shrink-0" />
                                 )}
                               </div>
@@ -324,9 +381,8 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              disabled={isLocked}
                               onClick={() => onUpdateLayer(layer.id, { muted: !isMuted })}
-                              className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
+                              className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1 cursor-pointer ${
                                 isMuted
                                   ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
                                   : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
@@ -338,6 +394,38 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                                 <SvgVolume className="w-3.5 h-3.5" />
                               )}
                               <span>{isMuted ? 'Muted' : 'Mute'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={Boolean(layer.locked)}
+                              onClick={() =>
+                                onUpdateLayer(layer.id, { volumeLocked: !layer.volumeLocked })
+                              }
+                              aria-pressed={isVolLocked}
+                              title={
+                                layer.locked
+                                  ? 'Layer is locked in Layers & Sections'
+                                  : layer.volumeLocked
+                                    ? `Unlock ${layer.name} volume`
+                                    : `Lock ${layer.name} volume (mute remains active)`
+                              }
+                              aria-label={
+                                isVolLocked
+                                  ? `Unlock ${layer.name} volume`
+                                  : `Lock ${layer.name} volume`
+                              }
+                              className={`h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer disabled:opacity-45 ${
+                                isVolLocked
+                                  ? 'bg-amber-500/20 border-amber-500/45 text-amber-300'
+                                  : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              {isVolLocked ? (
+                                <SvgLock className="w-3.5 h-3.5" />
+                              ) : (
+                                <SvgUnlock className="w-3.5 h-3.5" />
+                              )}
                             </button>
 
                             <button
@@ -356,7 +444,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                         <div className="flex items-center gap-2.5">
                           <input
                             type="range"
-                            disabled={isLocked}
+                            disabled={isVolLocked}
                             min={0}
                             max={1.2}
                             step={0.01}
@@ -369,7 +457,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                           />
                           <input
                             type="number"
-                            disabled={isLocked}
+                            disabled={isVolLocked}
                             min={0}
                             max={120}
                             step={1}
@@ -427,7 +515,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {project.sections.map((sec) => {
-                      const isLocked = Boolean(sec.locked);
+                      const isVolLocked = Boolean(sec.locked || sec.volumeLocked);
                       const isEnabled = sec.enabled !== false;
                       const isSkipped = Boolean(sec.skip);
                       const secVol = typeof sec.volume === 'number' ? sec.volume : 1;
@@ -450,7 +538,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                                   <span className="text-xs font-semibold text-slate-100 truncate">
                                     {sec.name}
                                   </span>
-                                  {isLocked && (
+                                  {isVolLocked && (
                                     <SvgLock className="w-3 h-3 text-amber-400 shrink-0" />
                                   )}
                                   {isSkipped && (
@@ -469,15 +557,46 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                disabled={isLocked}
                                 onClick={() => onUpdateSection(sec.id, { enabled: !isEnabled })}
-                                className={`h-8 px-2.5 rounded-lg border text-xs font-medium cursor-pointer disabled:opacity-40 ${
+                                className={`h-8 px-2.5 rounded-lg border text-xs font-medium cursor-pointer ${
                                   isEnabled
                                     ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                                     : 'bg-[#0B0E14] border-white/[0.08] text-slate-400'
                                 }`}
                               >
                                 {isEnabled ? 'Audio On' : 'Muted'}
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={Boolean(sec.locked)}
+                                onClick={() =>
+                                  onUpdateSection(sec.id, { volumeLocked: !sec.volumeLocked })
+                                }
+                                aria-pressed={isVolLocked}
+                                title={
+                                  sec.locked
+                                    ? 'Section is locked in Layers & Sections'
+                                    : sec.volumeLocked
+                                      ? `Unlock ${sec.name} volume`
+                                      : `Lock ${sec.name} volume (mute remains active)`
+                                }
+                                aria-label={
+                                  isVolLocked
+                                    ? `Unlock ${sec.name} volume`
+                                    : `Lock ${sec.name} volume`
+                                }
+                                className={`h-8 w-8 rounded-lg border flex items-center justify-center cursor-pointer disabled:opacity-45 ${
+                                  isVolLocked
+                                    ? 'bg-amber-500/20 border-amber-500/45 text-amber-300'
+                                    : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
+                                }`}
+                              >
+                                {isVolLocked ? (
+                                  <SvgLock className="w-3.5 h-3.5" />
+                                ) : (
+                                  <SvgUnlock className="w-3.5 h-3.5" />
+                                )}
                               </button>
 
                               <button
@@ -496,7 +615,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                           <div className="flex items-center gap-2.5">
                             <input
                               type="range"
-                              disabled={isLocked}
+                              disabled={isVolLocked}
                               min={0}
                               max={1.5}
                               step={0.01}
@@ -509,7 +628,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                             />
                             <input
                               type="number"
-                              disabled={isLocked}
+                              disabled={isVolLocked}
                               min={0}
                               max={150}
                               step={1}
@@ -660,7 +779,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                       </span>
                       <input
                         type="range"
-                        disabled={Boolean(selectedLayer.locked)}
+                        disabled={Boolean(selectedLayer.locked || selectedLayer.volumeLocked)}
                         min={0}
                         max={1.2}
                         step={0.01}
@@ -681,9 +800,42 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                       type="button"
                       disabled={Boolean(selectedLayer.locked)}
                       onClick={() =>
+                        onUpdateLayer(selectedLayer.id, {
+                          volumeLocked: !selectedLayer.volumeLocked,
+                        })
+                      }
+                      aria-pressed={Boolean(selectedLayer.locked || selectedLayer.volumeLocked)}
+                      title={
+                        selectedLayer.locked
+                          ? 'Layer is locked in Layers & Sections'
+                          : selectedLayer.volumeLocked
+                            ? 'Unlock layer volume'
+                            : 'Lock layer volume (mute remains active)'
+                      }
+                      className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${
+                        selectedLayer.locked || selectedLayer.volumeLocked
+                          ? 'bg-amber-500/20 border-amber-500/45 text-amber-300'
+                          : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {selectedLayer.locked || selectedLayer.volumeLocked ? (
+                        <SvgLock className="w-3.5 h-3.5" />
+                      ) : (
+                        <SvgUnlock className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {selectedLayer.locked || selectedLayer.volumeLocked
+                          ? 'Vol Locked'
+                          : 'Lock Vol'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
                         onUpdateLayer(selectedLayer.id, { muted: !selectedLayer.muted })
                       }
-                      className={`h-8 px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-40 ${
+                      className={`h-8 px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
                         selectedLayer.muted
                           ? 'bg-rose-500/20 border-rose-500/40 text-rose-300'
                           : 'bg-[#0B0E14] border-white/[0.08] text-slate-200'
@@ -703,14 +855,14 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
               {selectedLayer && (
                 <VolumeEnvelopeGraph
                   title={`${selectedLayer.name} — Part Volume Curve`}
-                  subtitle={`${getInstrumentDefinition(selectedLayer.instrumentId).name} · Bars 1–${Math.ceil(project.bars)}${selectedLayer.locked ? ' · Layer Locked' : ''}`}
+                  subtitle={`${getInstrumentDefinition(selectedLayer.instrumentId).name} · Bars 1–${Math.ceil(project.bars)}${selectedLayer.locked || selectedLayer.volumeLocked ? ' · Volume Locked' : ''}`}
                   accentColor={selectedLayer.color}
                   xMin={0}
                   xMax={totalBeats}
                   beatsPerBar={project.beatsPerBar}
                   barOffset={0}
                   baseVolume={selectedLayer.volume}
-                  disabled={Boolean(selectedLayer.locked)}
+                  disabled={Boolean(selectedLayer.locked || selectedLayer.volumeLocked)}
                   points={layerGraphPoints}
                   backdropNotes={layerBackdropNotes}
                   playheadX={activePlayBeat}
@@ -875,7 +1027,9 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                           </span>
                           <input
                             type="range"
-                            disabled={Boolean(selectedSection.locked)}
+                            disabled={Boolean(
+                              selectedSection.locked || selectedSection.volumeLocked,
+                            )}
                             min={0}
                             max={1.5}
                             step={0.01}
@@ -906,10 +1060,45 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                           disabled={Boolean(selectedSection.locked)}
                           onClick={() =>
                             onUpdateSection(selectedSection.id, {
+                              volumeLocked: !selectedSection.volumeLocked,
+                            })
+                          }
+                          aria-pressed={Boolean(
+                            selectedSection.locked || selectedSection.volumeLocked,
+                          )}
+                          title={
+                            selectedSection.locked
+                              ? 'Section is locked in Layers & Sections'
+                              : selectedSection.volumeLocked
+                                ? 'Unlock section volume'
+                                : 'Lock section volume (mute remains active)'
+                          }
+                          className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${
+                            selectedSection.locked || selectedSection.volumeLocked
+                              ? 'bg-amber-500/20 border-amber-500/45 text-amber-300'
+                              : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          {selectedSection.locked || selectedSection.volumeLocked ? (
+                            <SvgLock className="w-3.5 h-3.5" />
+                          ) : (
+                            <SvgUnlock className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {selectedSection.locked || selectedSection.volumeLocked
+                              ? 'Vol Locked'
+                              : 'Lock Vol'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSection(selectedSection.id, {
                               enabled: selectedSection.enabled === false,
                             })
                           }
-                          className={`h-8 px-3 rounded-lg border text-xs font-medium cursor-pointer disabled:opacity-40 ${
+                          className={`h-8 px-3 rounded-lg border text-xs font-medium cursor-pointer ${
                             selectedSection.enabled !== false
                               ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                               : 'bg-[#0B0E14] border-white/[0.08] text-slate-400'
@@ -926,7 +1115,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
               {selectedSection && (
                 <VolumeEnvelopeGraph
                   title={`${selectedSection.name} — Section Volume Curve`}
-                  subtitle={`Bars ${selectedSection.barFrom}–${selectedSection.barTo} (${sectionSpanBeats} beats)${selectedSection.locked ? ' · Section Locked' : ''}`}
+                  subtitle={`Bars ${selectedSection.barFrom}–${selectedSection.barTo} (${sectionSpanBeats} beats)${selectedSection.locked || selectedSection.volumeLocked ? ' · Volume Locked' : ''}`}
                   accentColor={normalizeHexColor(selectedSection.color, '#38BDF8')}
                   xMin={0}
                   xMax={sectionSpanBeats}
@@ -937,7 +1126,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                       ? selectedSection.volume
                       : 1
                   }
-                  disabled={Boolean(selectedSection.locked)}
+                  disabled={Boolean(selectedSection.locked || selectedSection.volumeLocked)}
                   points={sectionGraphPoints}
                   backdropNotes={sectionBackdropNotes}
                   playheadX={

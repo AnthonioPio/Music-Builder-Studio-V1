@@ -1,4 +1,4 @@
-export type ViewMode = 'timeline' | 'layers' | 'sheet' | 'mixer' | 'volume' | 'piano';
+export type ViewMode = 'timeline' | 'layers' | 'sheet' | 'mixer' | 'volume' | 'piano' | 'guitar';
 
 export type TimelineTool = 'draw' | 'move' | 'erase' | 'select' | 'pan';
 
@@ -74,6 +74,7 @@ export interface Layer {
   muted: boolean;
   hidden: boolean;
   locked?: boolean;
+  volumeLocked?: boolean;
 }
 
 export interface Section {
@@ -88,6 +89,7 @@ export interface Section {
   volume?: number;
   volumeEnvelope?: SectionVolumePoint[];
   locked?: boolean;
+  volumeLocked?: boolean;
 }
 
 export interface IsolationRange {
@@ -163,6 +165,8 @@ export interface ProjectData {
   sections: Section[];
   isolation: IsolationRange;
   masterVolume: number;
+  masterVolumeLocked?: boolean;
+  masterMuted?: boolean;
   toneGraph?: ToneGraph;
   customEffects?: CustomToneEffect[];
   updatedAt?: number;
@@ -179,6 +183,8 @@ export interface ExportableSongJson {
   sections?: Section[];
   isolation?: IsolationRange;
   masterVolume?: number;
+  masterVolumeLocked?: boolean;
+  masterMuted?: boolean;
   toneGraph?: ToneGraph;
   customEffects?: CustomToneEffect[];
 }

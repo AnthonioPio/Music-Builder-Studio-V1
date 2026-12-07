@@ -22,6 +22,10 @@ import type {
 import { makeId } from '../utils/projectStorage';
 import {
   SvgChevronDown,
+  SvgClose,
+  SvgDeleteColumn,
+  SvgEye,
+  SvgEyeOff,
   SvgFollowPlayhead,
   SvgInspector,
   SvgIsolation,
@@ -138,6 +142,15 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   const [activeTool, setActiveTool] = useState<TimelineTool>('draw');
   const [selectSubMode, setSelectSubMode] = useState<SelectSubMode>('replace');
+  const [columnSelectMode, setColumnSelectMode] = useState<boolean>(false);
+  const [selectedColRange, setSelectedColRange] = useState<{
+    startBeat: number;
+    endBeat: number;
+  } | null>(null);
+  const [colMarquee, setColMarquee] = useState<{
+    startBeat: number;
+    endBeat: number;
+  } | null>(null);
   const [clipboard, setClipboard] = useState<NoteItem[]>([]);
 
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
@@ -145,6 +158,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   );
   const [layerMenuOpen, setLayerMenuOpen] = useState<boolean>(false);
   const [timeScaleModalOpen, setTimeScaleModalOpen] = useState<boolean>(false);
+  const [deleteColOpen, setDeleteColOpen] = useState<boolean>(false);
+  const [deleteColStart, setDeleteColStart] = useState<number>(0);
+  const [deleteColEnd, setDeleteColEnd] = useState<number>(0.25);
+  const [deleteColActiveLayerOnly, setDeleteColActiveLayerOnly] = useState<boolean>(false);
 
   const [hoverCell, setHoverCell] = useState<{ midi: number | null; beat: number | null }>({
     midi: null,
@@ -373,8 +390,300 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     const visibleIds = notes
       .filter((n) => isNoteSelectable(n, layerMap, sections, beatsPerBar))
       .map((n) => n.id);
+    setSelectedColRange(null);
     setSelectedIds(new Set(visibleIds));
-  }, [notes, layerMap, sections, beatsPerBar]);
+  }, [notes, layerMap, sections, beatsPerBar, setSelectedIds]);
+
+  const applySelectionIds = useCallback(
+    (matchedIds: string[], mode: SelectSubMode = 'replace') => {
+      if (mode === 'replace') {
+        setSelectedColRange(null);
+      }
+      setSelectedIds((prev) => {
+        if (mode === 'add') {
+          const next = new Set(prev);
+          matchedIds.forEach((id) => next.add(id));
+          return next;
+        }
+        if (mode === 'subtract') {
+          const next = new Set(prev);
+          matchedIds.forEach((id) => next.delete(id));
+          return next;
+        }
+        return new Set(matchedIds);
+      });
+    },
+    [setSelectedIds],
+  );
+
+  const selectColumnRange = useCallback(
+    (startBeat: number, endBeat: number, mode: SelectSubMode = 'replace') => {
+      const start = Math.max(0, Math.min(startBeat, endBeat));
+      const end = Math.min(totalBeats, Math.max(startBeat, endBeat));
+      const matched = notes
+        .filter(
+          (n) =>
+            isNoteSelectable(n, layerMap, sections, beatsPerBar) &&
+            n.startBeat >= start - 1e-5 &&
+            n.startBeat < end - 1e-5,
+        )
+        .map((n) => n.id);
+
+      setSelectedIds((prev) => {
+        if (mode === 'add') {
+          const next = new Set(prev);
+          matched.forEach((id) => next.add(id));
+          return next;
+        }
+        if (mode === 'subtract') {
+          const next = new Set(prev);
+          matched.forEach((id) => next.delete(id));
+          return next;
+        }
+        return new Set(matched);
+      });
+
+      if (mode === 'replace') {
+        setSelectedColRange({ startBeat: start, endBeat: end });
+      } else if (mode === 'add') {
+        setSelectedColRange((prev) =>
+          prev
+            ? {
+                startBeat: Math.min(prev.startBeat, start),
+                endBeat: Math.max(prev.endBeat, end),
+              }
+            : { startBeat: start, endBeat: end },
+        );
+      } else {
+        setSelectedColRange(null);
+      }
+    },
+    [beatsPerBar, layerMap, notes, sections, setSelectedIds, totalBeats],
+  );
+
+  const handleSelectColumnAtRuler = useCallback(
+    (mode: SelectSubMode = 'replace') => {
+      const colStart = Math.max(
+        0,
+        Math.min(
+          totalBeats - snapStep,
+          Number((Math.floor(rulerBeat / snapStep + 1e-6) * snapStep).toFixed(5)),
+        ),
+      );
+      const colEnd = Math.min(totalBeats, Number((colStart + snapStep).toFixed(5)));
+      selectColumnRange(colStart, colEnd, mode);
+    },
+    [rulerBeat, selectColumnRange, snapStep, totalBeats],
+  );
+
+  const handleSelectBeforeRuler = useCallback(
+    (mode: SelectSubMode = 'replace') => {
+      const matched = notes
+        .filter(
+          (n) =>
+            !isNoteHidden(n, layerMap, sections, beatsPerBar) &&
+            n.startBeat < rulerBeat - 1e-5,
+        )
+        .map((n) => n.id);
+      applySelectionIds(matched, mode);
+    },
+    [applySelectionIds, beatsPerBar, layerMap, notes, rulerBeat, sections],
+  );
+
+  const handleSelectAfterRuler = useCallback(
+    (mode: SelectSubMode = 'replace') => {
+      const matched = notes
+        .filter(
+          (n) =>
+            !isNoteHidden(n, layerMap, sections, beatsPerBar) &&
+            n.startBeat >= rulerBeat - 1e-5,
+        )
+        .map((n) => n.id);
+      applySelectionIds(matched, mode);
+    },
+    [applySelectionIds, beatsPerBar, layerMap, notes, rulerBeat, sections],
+  );
+
+  const isolationMinBeat = Math.min(isolation.pointABeat, isolation.pointBBeat);
+  const isolationMaxBeat = Math.max(isolation.pointABeat, isolation.pointBBeat);
+
+  const handleSelectInsideIsolation = useCallback(
+    (mode: SelectSubMode = 'replace') => {
+      const matched = notes
+        .filter(
+          (n) =>
+            !isNoteHidden(n, layerMap, sections, beatsPerBar) &&
+            n.startBeat >= isolationMinBeat - 1e-5 &&
+            n.startBeat < isolationMaxBeat - 1e-5,
+        )
+        .map((n) => n.id);
+      applySelectionIds(matched, mode);
+    },
+    [
+      applySelectionIds,
+      beatsPerBar,
+      isolationMaxBeat,
+      isolationMinBeat,
+      layerMap,
+      notes,
+      sections,
+    ],
+  );
+
+  const handleSelectOutsideIsolation = useCallback(
+    (mode: SelectSubMode = 'replace') => {
+      const matched = notes
+        .filter(
+          (n) =>
+            !isNoteHidden(n, layerMap, sections, beatsPerBar) &&
+            (n.startBeat < isolationMinBeat - 1e-5 ||
+              n.startBeat >= isolationMaxBeat - 1e-5),
+        )
+        .map((n) => n.id);
+      applySelectionIds(matched, mode);
+    },
+    [
+      applySelectionIds,
+      beatsPerBar,
+      isolationMaxBeat,
+      isolationMinBeat,
+      layerMap,
+      notes,
+      sections,
+    ],
+  );
+
+  const handleOpenDeleteColumn = useCallback(() => {
+    if (selectedColRange) {
+      setDeleteColStart(selectedColRange.startBeat);
+      setDeleteColEnd(selectedColRange.endBeat);
+    } else if (selectedNotes.length > 0) {
+      const minStart = Math.min(...selectedNotes.map((n) => n.startBeat));
+      const maxEnd = Math.max(...selectedNotes.map((n) => n.startBeat + n.duration));
+      const colStart = Math.max(
+        0,
+        Number((Math.floor(minStart / snapStep + 1e-6) * snapStep).toFixed(5)),
+      );
+      const colEnd = Math.max(
+        Number((colStart + snapStep).toFixed(5)),
+        Math.min(
+          totalBeats,
+          Number((Math.ceil(maxEnd / snapStep - 1e-6) * snapStep).toFixed(5)),
+        ),
+      );
+      setDeleteColStart(colStart);
+      setDeleteColEnd(colEnd);
+    } else {
+      const colStart = Math.max(
+        0,
+        Math.min(
+          totalBeats - snapStep,
+          Number((Math.floor(rulerBeat / snapStep + 1e-6) * snapStep).toFixed(5)),
+        ),
+      );
+      const colEnd = Math.min(totalBeats, Number((colStart + snapStep).toFixed(5)));
+      setDeleteColStart(colStart);
+      setDeleteColEnd(colEnd);
+    }
+    setDeleteColOpen(true);
+  }, [rulerBeat, selectedColRange, selectedNotes, snapStep, totalBeats]);
+
+  const deleteColPreview = useMemo(() => {
+    const start = Math.max(0, Math.min(deleteColStart, deleteColEnd));
+    const end = Math.max(start, deleteColEnd);
+    const span = Number((end - start).toFixed(5));
+    let deleteCount = 0;
+    let shiftCount = 0;
+    if (span > 1e-5) {
+      for (const n of notes) {
+        if (deleteColActiveLayerOnly && n.layerId !== activeLayerId) continue;
+        if (isNoteHidden(n, layerMap, sections, beatsPerBar)) continue;
+        if (isNoteLocked(n, layerMap, sections, beatsPerBar)) continue;
+        if (n.startBeat >= start - 1e-4 && n.startBeat < end - 1e-4) {
+          deleteCount++;
+        } else if (n.startBeat >= end - 1e-4) {
+          shiftCount++;
+        }
+      }
+    }
+    return { start, end, span, deleteCount, shiftCount };
+  }, [
+    activeLayerId,
+    beatsPerBar,
+    deleteColActiveLayerOnly,
+    deleteColEnd,
+    deleteColStart,
+    layerMap,
+    notes,
+    sections,
+  ]);
+
+  const handleConfirmDeleteColumn = useCallback(
+    (shiftSucceeding: boolean) => {
+      const { start, end, span } = deleteColPreview;
+      if (span <= 1e-5) {
+        setDeleteColOpen(false);
+        return;
+      }
+
+      const deletedIds = new Set<string>();
+      onChangeNotes((prev) => {
+        const next: NoteItem[] = [];
+        for (const n of prev) {
+          const matchesScope = !deleteColActiveLayerOnly || n.layerId === activeLayerId;
+          const hidden = isNoteHidden(n, layerMap, sections, beatsPerBar);
+          const locked = isNoteLocked(n, layerMap, sections, beatsPerBar);
+
+          if (matchesScope && !hidden && !locked) {
+            if (n.startBeat >= start - 1e-4 && n.startBeat < end - 1e-4) {
+              deletedIds.add(n.id);
+              continue;
+            }
+            if (shiftSucceeding && n.startBeat >= end - 1e-4) {
+              next.push({
+                ...n,
+                startBeat: Math.max(start, Number((n.startBeat - span).toFixed(5))),
+              });
+              continue;
+            }
+          }
+          next.push(n);
+        }
+        return next;
+      });
+
+      if (deletedIds.size > 0) {
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          deletedIds.forEach((id) => next.delete(id));
+          return next;
+        });
+      }
+
+      if (shiftSucceeding) {
+        if (rulerBeat >= end - 1e-4) {
+          onSetRulerBeat(Math.max(start, Number((rulerBeat - span).toFixed(5))));
+        } else if (rulerBeat > start) {
+          onSetRulerBeat(start);
+        }
+      }
+
+      setSelectedColRange(null);
+      setDeleteColOpen(false);
+    },
+    [
+      activeLayerId,
+      beatsPerBar,
+      deleteColActiveLayerOnly,
+      deleteColPreview,
+      layerMap,
+      onChangeNotes,
+      onSetRulerBeat,
+      rulerBeat,
+      sections,
+      setSelectedIds,
+    ],
+  );
 
   const handleDeleteSelected = useCallback(() => {
     if (selectedIds.size === 0) return;
@@ -392,9 +701,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     setSelectedIds((prev) => {
       const next = new Set(prev);
       deletableIds.forEach((id) => next.delete(id));
+      if (next.size === 0) {
+        setSelectedColRange(null);
+      }
       return next;
     });
-  }, [beatsPerBar, layerMap, notes, onChangeNotes, sections, selectedIds]);
+  }, [beatsPerBar, layerMap, notes, onChangeNotes, sections, selectedIds, setSelectedIds]);
 
   const handleUpdateSelectedNotes = useCallback(
     (
@@ -615,6 +927,19 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       }
     }
 
+    // Selected Columns highlight on ruler
+    const activeColBand = colMarquee ?? selectedColRange;
+    if (activeColBand) {
+      const cX1 = activeColBand.startBeat * beatWidth - scrollX;
+      const cX2 = activeColBand.endBeat * beatWidth - scrollX;
+      if (cX2 >= 0 && cX1 <= width) {
+        ctx.fillStyle = colMarquee ? 'rgba(56, 189, 248, 0.28)' : 'rgba(56, 189, 248, 0.18)';
+        ctx.fillRect(cX1, 16, Math.max(2, cX2 - cX1), RULER_HEIGHT - 16);
+        ctx.fillStyle = '#38BDF8';
+        ctx.fillRect(cX1, RULER_HEIGHT - 3, Math.max(2, cX2 - cX1), 3);
+      }
+    }
+
     // Point A & Point B Flags
     if (isolation.enabled) {
       const drawFlag = (beat: number, label: string) => {
@@ -667,6 +992,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     bars,
     beatWidth,
     beatsPerBar,
+    colMarquee,
     hoverCell.beat,
     isPlaying,
     isolation,
@@ -675,6 +1001,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     rulerBeat,
     scrollX,
     sections,
+    selectedColRange,
     totalBeats,
     viewportSize.width,
   ]);
@@ -1004,7 +1331,23 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       ctx.restore();
     }
 
-    // 6. Marquee selection box
+    // 6. Selected Columns highlight & Marquee selection box
+    const activeGridColBand = colMarquee ?? selectedColRange;
+    if (activeGridColBand) {
+      const cx1 = activeGridColBand.startBeat * beatWidth - scrollX;
+      const cx2 = activeGridColBand.endBeat * beatWidth - scrollX;
+      if (cx2 >= -2 && cx1 <= width + 2) {
+        const cw = Math.max(2, cx2 - cx1);
+        ctx.fillStyle = colMarquee
+          ? 'rgba(56, 189, 248, 0.2)'
+          : 'rgba(56, 189, 248, 0.1)';
+        ctx.fillRect(cx1, 0, cw, height);
+        ctx.strokeStyle = colMarquee ? '#38BDF8' : 'rgba(56, 189, 248, 0.65)';
+        ctx.lineWidth = colMarquee ? 1.75 : 1.25;
+        ctx.strokeRect(cx1 + 0.5, 0.5, Math.max(1, cw - 1), height - 1);
+      }
+    }
+
     if (marquee) {
       const mx = Math.min(marquee.x1, marquee.x2);
       const my = Math.min(marquee.y1, marquee.y2);
@@ -1032,6 +1375,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     activeLayerId,
     beatWidth,
     beatsPerBar,
+    colMarquee,
     getNoteVisualRect,
     hoverCell.beat,
     hoverCell.midi,
@@ -1046,6 +1390,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     scrollX,
     scrollY,
     sections,
+    selectedColRange,
     selectedIds,
     snapStep,
     sortedRenderNotes,
@@ -1167,7 +1512,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const didDragMutateRef = useRef<boolean>(false);
 
   const gridActionRef = useRef<{
-    type: 'draw' | 'move' | 'resize' | 'erase' | 'select' | 'pan';
+    type: 'draw' | 'move' | 'resize' | 'erase' | 'select' | 'selectColumns' | 'pan';
     noteId?: string;
     startBeat?: number;
     startMidi?: number;
@@ -1350,6 +1695,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const hit = findVisibleNoteAt(x, y, true);
       if (!hit) {
         setSelectedIds(new Set());
+        setSelectedColRange(null);
         return;
       }
 
@@ -1397,6 +1743,30 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     }
 
     if (activeTool === 'select') {
+      if (columnSelectMode) {
+        const colStart = Math.max(
+          0,
+          Math.min(
+            totalBeats - snapStep,
+            Number((Math.floor(rawBeat / snapStep + 1e-6) * snapStep).toFixed(5)),
+          ),
+        );
+        const colEnd = Math.min(totalBeats, Number((colStart + snapStep).toFixed(5)));
+        setColMarquee({ startBeat: colStart, endBeat: colEnd });
+        gridActionRef.current = {
+          type: 'selectColumns',
+          startBeat: colStart,
+          startX: x,
+          startY: y,
+          origScrollX: scrollX,
+          origScrollY: scrollY,
+          shiftKey: e.shiftKey,
+          altKey: e.altKey,
+        };
+        return;
+      }
+
+      setSelectedColRange(null);
       const hit = findVisibleNoteAt(x, y, true);
       if (hit) {
         const mode: SelectSubMode = e.altKey
@@ -1553,6 +1923,23 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
     if (action.type === 'select') {
       setMarquee({ x1: action.startX, y1: action.startY, x2: x, y2: y });
+      return;
+    }
+
+    if (action.type === 'selectColumns' && action.startBeat !== undefined) {
+      const currCol = Math.max(
+        0,
+        Math.min(
+          totalBeats - snapStep,
+          Number((Math.floor(rawBeat / snapStep + 1e-6) * snapStep).toFixed(5)),
+        ),
+      );
+      const startBeat = Math.max(0, Math.min(action.startBeat, currCol));
+      const endBeat = Math.min(
+        totalBeats,
+        Number((Math.max(action.startBeat, currCol) + snapStep).toFixed(5)),
+      );
+      setColMarquee({ startBeat, endBeat });
     }
   };
 
@@ -1563,6 +1950,16 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     }
 
     const action = gridActionRef.current;
+    if (action?.type === 'selectColumns' && colMarquee) {
+      const mode: SelectSubMode = action.altKey
+        ? 'subtract'
+        : action.shiftKey
+          ? 'add'
+          : selectSubMode;
+      selectColumnRange(colMarquee.startBeat, colMarquee.endBeat, mode);
+      setColMarquee(null);
+    }
+
     if (action?.type === 'select' && marquee) {
       const minX = Math.min(marquee.x1, marquee.x2);
       const maxX = Math.max(marquee.x1, marquee.x2);
@@ -1747,6 +2144,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     }}
                   />
                   <span className="max-w-[110px] truncate">{activeLayer.name}</span>
+                  {activeLayer.hidden && (
+                    <SvgEyeOff className="w-3 h-3 text-slate-400 shrink-0" />
+                  )}
                   {activeLayer.muted && (
                     <SvgMute className="w-3 h-3 text-rose-400 shrink-0" />
                   )}
@@ -1764,16 +2164,17 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   <div
                     role="listbox"
                     aria-label="Select Active Layer"
-                    className="absolute right-0 top-full mt-1.5 w-[280px] max-w-[calc(100vw-16px)] sm:w-[296px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-1"
+                    className="absolute right-0 top-full mt-1.5 w-[304px] max-w-[calc(100vw-16px)] sm:w-[324px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-1"
                   >
                     <div className="px-2 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       <span>Active Layer</span>
-                      <span>Mute / Lock</span>
+                      <span>Hide / Mute / Lock</span>
                     </div>
                     <div className="max-h-[260px] overflow-y-auto studio-scroll space-y-1">
                       {layers.map((layer) => {
                         const isSelected = layer.id === activeLayerId;
                         const isLocked = Boolean(layer.locked);
+                        const isHidden = Boolean(layer.hidden);
                         const isMuted = Boolean(layer.muted);
                         const dotColor = isMuted
                           ? MUTED_LAYER_COLOR
@@ -1805,7 +2206,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                                 }`}
                                 style={{ backgroundColor: dotColor }}
                               />
-                              <span className={`truncate ${isSelected ? 'font-semibold text-amber-200' : ''}`}>
+                              <span
+                                className={`truncate ${
+                                  isSelected ? 'font-semibold text-amber-200' : ''
+                                } ${isHidden ? 'line-through opacity-65' : ''}`}
+                              >
                                 {layer.name}
                               </span>
                               {isSelected && (
@@ -1813,14 +2218,38 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                                   Active
                                 </span>
                               )}
-                              {layer.hidden && (
-                                <span className="shrink-0 text-[10px] text-slate-400">
-                                  Hidden
-                                </span>
-                              )}
                             </button>
 
                             <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                disabled={isLocked}
+                                aria-label={isHidden ? `Unhide ${layer.name}` : `Hide ${layer.name}`}
+                                aria-pressed={isHidden}
+                                title={
+                                  isLocked
+                                    ? 'Unlock layer to change visibility'
+                                    : isHidden
+                                      ? `Unhide ${layer.name}`
+                                      : `Hide ${layer.name}`
+                                }
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onUpdateLayer(layer.id, { hidden: !isHidden });
+                                }}
+                                className={`w-7 h-7 rounded-md border flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                  isHidden
+                                    ? 'bg-slate-700/80 border-slate-500/50 text-slate-200 hover:bg-slate-600/80'
+                                    : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white hover:border-white/25'
+                                }`}
+                              >
+                                {isHidden ? (
+                                  <SvgEyeOff className="w-3.5 h-3.5" />
+                                ) : (
+                                  <SvgEye className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+
                               <button
                                 type="button"
                                 disabled={isLocked}
@@ -1886,7 +2315,24 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               onChangeTool={setActiveTool}
               selectSubMode={selectSubMode}
               onChangeSelectSubMode={setSelectSubMode}
+              columnSelectMode={columnSelectMode}
+              onToggleColumnSelectMode={(next) =>
+                setColumnSelectMode((prev) => (next !== undefined ? next : !prev))
+              }
               onSelectAll={handleSelectAll}
+              onSelectColumnAtRuler={handleSelectColumnAtRuler}
+              onSelectBeforeRuler={handleSelectBeforeRuler}
+              onSelectAfterRuler={handleSelectAfterRuler}
+              onSelectInsideIsolation={handleSelectInsideIsolation}
+              onSelectOutsideIsolation={handleSelectOutsideIsolation}
+              onClearSelection={() => {
+                setSelectedIds(new Set());
+                setSelectedColRange(null);
+              }}
+              rulerBeat={rulerBeat}
+              isolationMinBeat={isolationMinBeat}
+              isolationMaxBeat={isolationMaxBeat}
+              onOpenDeleteColumn={handleOpenDeleteColumn}
               onZoomIn={() => handleZoom(1.25)}
               onZoomOut={() => handleZoom(0.8)}
               onCopy={handleCopy}
@@ -2059,6 +2505,183 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           }
         }}
       />
+
+      {deleteColOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-col-title"
+          onClick={() => setDeleteColOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-[#131722] border border-white/[0.12] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.08]">
+              <div className="flex items-center gap-2">
+                <SvgDeleteColumn className="w-4 h-4 text-rose-400" />
+                <h2 id="delete-col-title" className="text-sm font-semibold text-slate-100">
+                  Delete Selected Column
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteColOpen(false)}
+                aria-label="Close Delete Column dialog"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+              >
+                <SvgClose className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>Column Beat Range</span>
+                  <span className="font-mono-tabular text-amber-300">
+                    Span: {deleteColPreview.span} beat{deleteColPreview.span === 1 ? '' : 's'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-slate-400 block">From Beat</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={totalBeats}
+                      step={snapStep}
+                      value={deleteColStart}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!Number.isNaN(v) && v >= 0) {
+                          setDeleteColStart(v);
+                          if (deleteColEnd <= v) {
+                            setDeleteColEnd(Math.min(totalBeats, Number((v + snapStep).toFixed(5))));
+                          }
+                        }
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-xs font-mono-tabular text-slate-100"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-[11px] text-slate-400 block">To Beat</span>
+                    <input
+                      type="number"
+                      min={0.03125}
+                      max={totalBeats}
+                      step={snapStep}
+                      value={deleteColEnd}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        if (!Number.isNaN(v) && v > deleteColStart) {
+                          setDeleteColEnd(Math.min(totalBeats, v));
+                        }
+                      }}
+                      className="w-full h-9 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-xs font-mono-tabular text-slate-100"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {selectedNotes.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const minStart = Math.min(...selectedNotes.map((n) => n.startBeat));
+                        const maxEnd = Math.max(...selectedNotes.map((n) => n.startBeat + n.duration));
+                        const cs = Math.max(0, Number((Math.floor(minStart / snapStep + 1e-6) * snapStep).toFixed(5)));
+                        const ce = Math.max(Number((cs + snapStep).toFixed(5)), Math.min(totalBeats, Number((Math.ceil(maxEnd / snapStep - 1e-6) * snapStep).toFixed(5))));
+                        setDeleteColStart(cs);
+                        setDeleteColEnd(ce);
+                      }}
+                      className="h-7 px-2 rounded-md bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-[11px] text-sky-300 cursor-pointer"
+                    >
+                      Selected Span
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cs = Math.max(0, Math.min(totalBeats - snapStep, Number((Math.floor(rulerBeat / snapStep + 1e-6) * snapStep).toFixed(5))));
+                      setDeleteColStart(cs);
+                      setDeleteColEnd(Math.min(totalBeats, Number((cs + snapStep).toFixed(5))));
+                    }}
+                    className="h-7 px-2 rounded-md bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-[11px] text-slate-300 cursor-pointer"
+                  >
+                    Snap at Ruler
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cs = Math.max(0, Math.floor(rulerBeat));
+                      setDeleteColStart(cs);
+                      setDeleteColEnd(Math.min(totalBeats, cs + 1));
+                    }}
+                    className="h-7 px-2 rounded-md bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-[11px] text-slate-300 cursor-pointer"
+                  >
+                    1 Beat at Ruler
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cs = Math.max(0, Math.floor(rulerBeat / beatsPerBar) * beatsPerBar);
+                      setDeleteColStart(cs);
+                      setDeleteColEnd(Math.min(totalBeats, cs + beatsPerBar));
+                    }}
+                    className="h-7 px-2 rounded-md bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-[11px] text-slate-300 cursor-pointer"
+                  >
+                    1 Bar at Ruler
+                  </button>
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deleteColActiveLayerOnly}
+                  onChange={(e) => setDeleteColActiveLayerOnly(e.target.checked)}
+                  className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                />
+                <span>Active layer only ({activeLayer?.name ?? 'Current Layer'})</span>
+              </label>
+
+              <div className="bg-[#0B0E14] rounded-xl p-3 border border-white/[0.07] space-y-1 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Notes inside column to delete:</span>
+                  <span className="font-mono-tabular font-semibold text-rose-300">
+                    {deleteColPreview.deleteCount}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Succeeding notes available to shift left:</span>
+                  <span className="font-mono-tabular font-semibold text-amber-300">
+                    {deleteColPreview.shiftCount}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleConfirmDeleteColumn(false)}
+                  className="h-10 px-3 rounded-xl bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.1] text-xs font-semibold text-slate-100 cursor-pointer transition-colors"
+                >
+                  Delete Notes Only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleConfirmDeleteColumn(true)}
+                  className="h-10 px-3 rounded-xl bg-rose-500 hover:bg-rose-400 text-slate-950 text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  Delete &amp; Move Succeeding
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

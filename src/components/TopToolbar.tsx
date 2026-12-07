@@ -3,9 +3,8 @@ import type { ViewMode } from '../types/music';
 import {
   SvgChevronDown,
   SvgClear,
-  SvgEffects,
   SvgFolder,
-  SvgInstrument,
+  SvgGuitarView,
   SvgLayersView,
   SvgLoop,
   SvgMixerView,
@@ -15,6 +14,7 @@ import {
   SvgReturn,
   SvgSheetView,
   SvgStop,
+  SvgTimeScale,
   SvgTimelineView,
   SvgVolumeMixerView,
 } from './Icons';
@@ -36,10 +36,6 @@ interface TopToolbarProps {
   onChangeBpm: (bpm: number) => void;
   beatsPerBar: number;
   onChangeBeatsPerBar: (beatsPerBar: number) => void;
-  activeEffectLabel: string;
-  activeInstrumentLabel: string;
-  onOpenEffects: () => void;
-  onOpenInstruments: () => void;
   onOpenProjects: () => void;
   onClearAll: () => void;
   isExporting: boolean;
@@ -174,10 +170,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onChangeBpm,
   beatsPerBar,
   onChangeBeatsPerBar,
-  activeEffectLabel,
-  activeInstrumentLabel,
-  onOpenEffects,
-  onOpenInstruments,
   onOpenProjects,
   onClearAll,
   isExporting,
@@ -340,6 +332,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               <SvgPianoView className="w-3.5 h-3.5" />
               <span>Piano</span>
             </button>
+            <button
+              type="button"
+              onClick={() => onChangeView('guitar')}
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                viewMode === 'guitar'
+                  ? 'bg-amber-500 text-slate-950 font-semibold'
+                  : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
+              }`}
+            >
+              <SvgGuitarView className="w-3.5 h-3.5" />
+              <span>Guitar</span>
+            </button>
           </nav>
 
           <button
@@ -423,7 +427,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           </button>
         </div>
 
-        {/* Grouped Dropdown Menu for Instruments, Effects, Bars, BPM, Beats/Bar & Clear All Notes */}
+        {/* Grouped Dropdown Menu for Bars, BPM, Beats/Bar & Clear All Notes */}
         <div className="flex items-center gap-2 shrink-0 ml-auto">
           <button
             ref={menuButtonRef}
@@ -439,12 +443,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
                 : 'bg-[#1A202E] hover:bg-[#232B3E] border-white/[0.08] text-slate-200'
             }`}
-            title="Instruments, Effects, Bars, BPM, Beats/Bar & Clear All Notes"
+            title="Song Timing (Bars, BPM, Beats/Bar) & Clear All Notes"
           >
-            <SvgInstrument className="w-4 h-4 text-amber-400 shrink-0" />
+            <SvgTimeScale className="w-4 h-4 text-amber-400 shrink-0" />
             <span>Track & Timing</span>
             <span className="hidden md:inline text-slate-400 font-normal font-mono-tabular">
-              · {activeInstrumentLabel} · {bars}b · {bpm} BPM · {beatsPerBar}/4
+              · {bars}b · {bpm} BPM · {beatsPerBar}/4
             </span>
             <SvgChevronDown
               className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
@@ -464,52 +468,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           style={{ top: menuPosition.top, right: menuPosition.right }}
           className="fixed z-50 w-[300px] sm:w-[320px] rounded-xl bg-[#131722] border border-white/[0.12] shadow-2xl p-3 space-y-3"
         >
-          {/* Sound Racks */}
-          <div className="space-y-1.5">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-0.5">
-              Sound & Effects
-            </div>
-            <div className="grid grid-cols-1 gap-1.5">
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setTrackMenuOpen(false);
-                  onOpenInstruments();
-                }}
-                className="w-full min-h-[40px] px-3 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.08] text-slate-200 flex items-center justify-between gap-2 text-xs font-medium transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <SvgInstrument className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>Instruments</span>
-                </span>
-                <span className="text-[11px] text-amber-300 truncate max-w-[130px]">
-                  {activeInstrumentLabel}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setTrackMenuOpen(false);
-                  onOpenEffects();
-                }}
-                className="w-full min-h-[40px] px-3 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.08] text-slate-200 flex items-center justify-between gap-2 text-xs font-medium transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <SvgEffects className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span>Effects</span>
-                </span>
-                <span className="text-[11px] text-sky-300 truncate max-w-[130px]">
-                  {activeEffectLabel}
-                </span>
-              </button>
-            </div>
-          </div>
-
           {/* Timing Inputs */}
-          <div className="space-y-1.5 pt-2 border-t border-white/[0.08]">
+          <div className="space-y-1.5">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-0.5">
               Song Timing
             </div>

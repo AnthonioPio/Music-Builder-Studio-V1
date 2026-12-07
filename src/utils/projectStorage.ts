@@ -163,6 +163,7 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
         muted: Boolean(l.muted),
         hidden: Boolean(l.hidden),
         locked: Boolean(l.locked),
+        volumeLocked: Boolean(l.volumeLocked),
       }),
       ...(Array.isArray(l.volumeEnvelope)
         ? {
@@ -223,6 +224,7 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
           : {}),
         hidden: Boolean(s.hidden),
         locked: Boolean(s.locked),
+        volumeLocked: Boolean(s.volumeLocked),
       }))
     : [];
 
@@ -245,6 +247,8 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
     sections,
     isolation,
     masterVolume: typeof input.masterVolume === 'number' ? input.masterVolume : 0.9,
+    masterVolumeLocked: Boolean(input.masterVolumeLocked),
+    masterMuted: Boolean(input.masterMuted),
     toneGraph: syncToneGraphWithLayers(input.toneGraph, layers),
     customEffects,
     updatedAt: Date.now(),
@@ -273,6 +277,12 @@ export function serializeProjectToCleanJson(project: ProjectData, includeStudioM
     base.sections = project.sections;
     base.isolation = project.isolation;
     base.masterVolume = project.masterVolume;
+    if (project.masterVolumeLocked) {
+      base.masterVolumeLocked = true;
+    }
+    if (project.masterMuted) {
+      base.masterMuted = true;
+    }
     if (project.toneGraph) {
       base.toneGraph = project.toneGraph;
     }

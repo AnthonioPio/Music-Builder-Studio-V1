@@ -399,3 +399,43 @@ export const SvgLayersView: React.FC<IconProps> = ({ className = 'w-4 h-4' }) =>
     <polyline points="3 17.5 12 22 21 17.5" />
   </svg>
 );
+
+export const SvgGuitarView: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <path d="m11.9 12.1 4.5-4.5" />
+    <path d="m16.4 7.6 1.8-4.1 2.3 2.3-4.1 1.8Z" />
+    <path d="M12.7 13.7a4.5 4.5 0 0 1-5.8 5.8 4.1 4.1 0 0 1-3.4-3.4 4.5 4.5 0 0 1 5.8-5.8c.7.2 1.2.4 1.7.9l.8.8c.5.5.7 1 .9 1.7Z" />
+    <circle cx="8.2" cy="15.8" r="1.3" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const SvgArrowUp: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <line x1="12" y1="19" x2="12" y2="5" />
+    <polyline points="6 11 12 5 18 11" />
+  </svg>
+);
+
+export const SvgArrowDown: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <line x1="12" y1="5" x2="12" y2="19" />
+    <polyline points="18 13 12 19 6 13" />
+  </svg>
+);
+
+export const SvgDeleteColumn: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <rect x="4" y="3" width="6" height="18" rx="1" />
+    <line x1="14" y1="9" x2="20" y2="15" />
+    <line x1="20" y1="9" x2="14" y2="15" />
+  </svg>
+);
+
+export const SvgSelectColumns: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <rect x="3" y="4" width="5" height="16" rx="1" />
+    <rect x="10" y="4" width="5" height="16" rx="1" fill="currentColor" fillOpacity="0.25" />
+    <rect x="17" y="4" width="4" height="16" rx="1" strokeDasharray="2.5 2" />
+  </svg>
+);
+

@@ -125,7 +125,7 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
   const toolMenuRef = useRef<HTMLDivElement | null>(null);
   const prevRulerBeatRef = useRef<number>(rulerBeat);
 
-  const [collapsed, setCollapsed] = useState<boolean>(false);
+  const [collapsed, setCollapsed] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<VolumeGraphTab>('layers');
   const [tool, setTool] = useState<VolumeGraphTool>('add');
   const [toolMenuOpen, setToolMenuOpen] = useState<boolean>(false);
@@ -184,7 +184,7 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
           spanBeats,
           color: normalizeHexColor(sec.color, '#38BDF8'),
           muted: sec.enabled === false,
-          locked: Boolean(sec.locked),
+          locked: Boolean(sec.locked || sec.volumeLocked),
           points: pts,
         };
       }),
@@ -836,7 +836,7 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
           ? {
               ownerId: activeLayer.id,
               point: best,
-              locked: Boolean(activeLayer.locked),
+              locked: Boolean(activeLayer.locked || activeLayer.volumeLocked),
             }
           : null;
       }
@@ -970,7 +970,7 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
 
     // Add Point tool
     if (activeTab === 'layers') {
-      if (!activeLayer || activeLayer.locked) return;
+      if (!activeLayer || activeLayer.locked || activeLayer.volumeLocked) return;
       if (rawBeat < -0.1 || rawBeat > totalBeats + 0.1) return;
 
       const newBeat = snapBeatInRange(rawBeat, 0, totalBeats);
@@ -1082,7 +1082,7 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
     if (dragRef.current?.kind === 'point') {
       const drag = dragRef.current;
       const nextVol = pyToVol(cy);
-      if (drag.tab === 'layers' && activeLayer && !activeLayer.locked) {
+      if (drag.tab === 'layers' && activeLayer && !activeLayer.locked && !activeLayer.volumeLocked) {
         const snappedBeat = snapBeatInRange(pxToBeat(cx), 0, totalBeats);
         const updated = layerPoints.map((p) =>
           p.id === drag.pointId ? { ...p, beat: snappedBeat, volume: nextVol } : p,
@@ -1192,6 +1192,9 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
   const currentTargetSection = isSectionTab ? focusedSectionEntry?.section ?? null : null;
   const currentTargetLocked = isSectionTab
     ? Boolean(focusedSectionEntry?.locked)
+    : Boolean(activeLayer?.locked || activeLayer?.volumeLocked);
+  const currentTargetMuteLocked = isSectionTab
+    ? Boolean(focusedSectionEntry?.section.locked)
     : Boolean(activeLayer?.locked);
   const currentTargetMuted = isSectionTab
     ? Boolean(focusedSectionEntry?.muted)
@@ -1217,7 +1220,7 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
       return pt
         ? {
             point: pt,
-            locked: Boolean(activeLayer.locked),
+            locked: Boolean(activeLayer.locked || activeLayer.volumeLocked),
             layer: activeLayer,
             entry: null as SectionRenderEntry | null,
           }
@@ -1251,6 +1254,10 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
       {/* Controls Bar */}
       <div className="bg-[#131722] border-b border-white/[0.08] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-slate-200 whitespace-nowrap pl-0.5">
+            Volume Graph
+          </span>
+
           {/* 2 Tabs: Layers Tab and Section Tab */}
           <div
             role="tablist"
@@ -1379,12 +1386,12 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
                   )}
                   <button
                     type="button"
-                    disabled={currentTargetLocked}
+                    disabled={currentTargetMuteLocked}
                     aria-label={
                       currentTargetMuted ? 'Unmute Target' : 'Mute Target'
                     }
                     title={
-                      currentTargetLocked
+                      currentTargetMuteLocked
                         ? 'Target is locked'
                         : currentTargetMuted
                           ? 'Unmute'
