@@ -164,6 +164,7 @@ export interface ProjectData {
   bars: number;
   bpm: number;
   beatsPerBar: number;
+  pitchFrequency?: number;
   notes: NoteItem[];
   layers: Layer[];
   sections: Section[];
@@ -182,6 +183,7 @@ export interface ExportableSongJson {
   bars: number;
   bpm: number;
   beatsPerBar: number;
+  pitchFrequency?: number;
   notes: NoteItem[];
   layers?: Layer[];
   sections?: Section[];

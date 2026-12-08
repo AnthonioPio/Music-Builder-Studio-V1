@@ -7,14 +7,14 @@ const arpeggiator: InstrumentModule = {
   category: 'Electronic Instruments',
   description: 'Stepped harmonic arpeggiator pattern generator.',
   order: 21,
-  scheduleNote: ({ ctx, destination, midi, startTime, durationSec, velocity }) => {
+  scheduleNote: ({ ctx, destination, midi, referencePitchHz = 440, startTime, durationSec, velocity }) => {
     const stepDur = Math.max(0.075, Math.min(0.16, durationSec / 4));
     const steps = Math.max(1, Math.floor(durationSec / stepDur));
     const intervals = [0, 4, 7, 12];
     for (let i = 0; i < steps; i++) {
       const t = startTime + i * stepDur;
       const stepMidi = midi + intervals[i % intervals.length];
-      const stepFreq = midiToFreq(stepMidi);
+      const stepFreq = midiToFreq(stepMidi, referencePitchHz);
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
       lp.frequency.setValueAtTime(3800, t);

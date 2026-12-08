@@ -1116,6 +1116,8 @@ export default function App() {
         onChangeBpm={(bpm) => updateProject((p) => ({ ...p, bpm }))}
         beatsPerBar={project.beatsPerBar}
         onChangeBeatsPerBar={(beatsPerBar) => updateProject((p) => ({ ...p, beatsPerBar }))}
+        pitchFrequency={project.pitchFrequency ?? 440}
+        onChangePitchFrequency={(pitchFrequency) => updateProject((p) => ({ ...p, pitchFrequency }))}
         onOpenProjects={() => setProjectsOpen(true)}
         onClearAll={() => setClearConfirmOpen(true)}
         isExporting={wavStatus === 'rendering'}

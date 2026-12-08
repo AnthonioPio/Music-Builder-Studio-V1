@@ -342,6 +342,7 @@ export function createInitialProject(): ProjectData {
     bars: 16,
     bpm: 120,
     beatsPerBar: 4,
+    pitchFrequency: 440,
     notes: [],
     layers: [createDefaultLayer()],
     sections: [

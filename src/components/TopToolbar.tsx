@@ -39,6 +39,8 @@ interface TopToolbarProps {
   onChangeBpm: (bpm: number) => void;
   beatsPerBar: number;
   onChangeBeatsPerBar: (beatsPerBar: number) => void;
+  pitchFrequency: number;
+  onChangePitchFrequency: (pitchFrequency: number) => void;
   onOpenProjects: () => void;
   onClearAll: () => void;
   isExporting: boolean;
@@ -176,6 +178,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onChangeBpm,
   beatsPerBar,
   onChangeBeatsPerBar,
+  pitchFrequency,
+  onChangePitchFrequency,
   onOpenProjects,
   onClearAll,
   isExporting,
@@ -472,12 +476,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
                 : 'bg-[#1A202E] hover:bg-[#232B3E] border-white/[0.08] text-slate-200'
             }`}
-            title="Song Timing (Bars, BPM, Beats/Bar) & Clear All Notes"
+            title="Song Timing (Bars, BPM, Beats/Bar, Pitch Frequency) & Clear All Notes"
           >
             <SvgTimeScale className="w-4 h-4 text-amber-400 shrink-0" />
             <span>Track & Timing</span>
             <span className="hidden md:inline text-slate-400 font-normal font-mono-tabular">
-              · {bars}b · {bpm} BPM · {beatsPerBar}/4
+              · {bars}b · {bpm} BPM · {beatsPerBar}/4 · {pitchFrequency} Hz
             </span>
             <SvgChevronDown
               className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
@@ -506,8 +510,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           >
             {/* Timing Inputs */}
             <div className="space-y-1.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-0.5">
-                Song Timing
+              <div className="flex items-center justify-between px-0.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Song Timing
+                </span>
+                {pitchFrequency !== 440 && (
+                  <button
+                    type="button"
+                    onClick={() => onChangePitchFrequency(440)}
+                    className="text-[10px] font-medium text-sky-300 hover:text-sky-200 cursor-pointer"
+                    title="Reset Pitch Frequency to 440 Hz"
+                  >
+                    Reset 440 Hz
+                  </button>
+                )}
               </div>
               <div className="space-y-1.5">
                 <ToolbarNumberField
@@ -546,6 +562,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                   widthClass="w-16"
                   fullWidth
                   onCommit={onChangeBeatsPerBar}
+                />
+
+                <ToolbarNumberField
+                  label="Pitch Frequency (Hz)"
+                  ariaLabel="Pitch frequency in Hz"
+                  value={pitchFrequency}
+                  min={300}
+                  max={600}
+                  step={1}
+                  allowDecimal
+                  widthClass="w-16"
+                  valueColorClass="text-sky-300"
+                  fullWidth
+                  onCommit={onChangePitchFrequency}
                 />
               </div>
             </div>

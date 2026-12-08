@@ -342,6 +342,7 @@ export class StudioAudioEngine {
     master.connect(ctx.destination);
 
     const graphProj = projectOverride ?? this.projectSnapshot;
+    const pitchHz = graphProj?.pitchFrequency ?? 440;
     if (graphProj?.toneGraph && graphProj.toneGraph.nodes.length > 0) {
       const built = this.buildGraphOnContext(
         ctx,
@@ -353,7 +354,16 @@ export class StudioAudioEngine {
       );
       const targetInput = built.layerInputs.get(layer.id);
       if (targetInput) {
-        scheduleInstrumentNote(ctx, targetInput, layer.instrumentId, midi, now, durationSec, 0.85);
+        scheduleInstrumentNote(
+          ctx,
+          targetInput,
+          layer.instrumentId,
+          midi,
+          now,
+          durationSec,
+          0.85,
+          pitchHz,
+        );
         window.setTimeout(() => {
           built.cleanup();
           master.disconnect();
@@ -386,7 +396,7 @@ export class StudioAudioEngine {
           );
     eff.output.connect(layerGain);
 
-    scheduleInstrumentNote(ctx, eff.input, layer.instrumentId, midi, now, durationSec, 0.85);
+    scheduleInstrumentNote(ctx, eff.input, layer.instrumentId, midi, now, durationSec, 0.85, pitchHz);
 
     window.setTimeout(() => {
       eff.cleanup();
@@ -424,7 +434,16 @@ export class StudioAudioEngine {
     );
     eff.output.connect(master);
 
-    scheduleInstrumentNote(ctx, eff.input, instrumentId, midi, now, durationSec, 0.85);
+    scheduleInstrumentNote(
+      ctx,
+      eff.input,
+      instrumentId,
+      midi,
+      now,
+      durationSec,
+      0.85,
+      project.pitchFrequency ?? 440,
+    );
 
     window.setTimeout(() => {
       eff.cleanup();
@@ -480,6 +499,7 @@ export class StudioAudioEngine {
         targetInput = built.layerInputs.values().next().value;
       }
 
+      const pitchHz = project.pitchFrequency ?? 440;
       scheduleInstrumentNote(
         ctx,
         targetInput ?? master,
@@ -488,6 +508,7 @@ export class StudioAudioEngine {
         now,
         durationSec,
         0.85,
+        pitchHz,
       );
 
       window.setTimeout(() => {
@@ -497,7 +518,16 @@ export class StudioAudioEngine {
       return;
     }
 
-    scheduleInstrumentNote(ctx, master, instrumentId, midi, now, durationSec, 0.85);
+    scheduleInstrumentNote(
+      ctx,
+      master,
+      instrumentId,
+      midi,
+      now,
+      durationSec,
+      0.85,
+      project.pitchFrequency ?? 440,
+    );
     window.setTimeout(() => {
       master.disconnect();
     }, (durationSec + 2.2) * 1000);
@@ -1008,6 +1038,7 @@ export class StudioAudioEngine {
           clampedStartSec,
           durSec,
           note.velocity,
+          proj.pitchFrequency ?? 440,
         );
         this.scheduledNoteIds.add(note.id);
       }
@@ -1131,6 +1162,7 @@ export class StudioAudioEngine {
           startSec,
           durSec,
           note.velocity,
+          project.pitchFrequency ?? 440,
         );
       }
 

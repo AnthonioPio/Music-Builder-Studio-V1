@@ -5,8 +5,10 @@ interface NoiseBuffers {
 
 const contextNoiseCache = new WeakMap<BaseAudioContext, NoiseBuffers>();
 
-export function midiToFreq(midi: number): number {
-  return 440 * Math.pow(2, (midi - 69) / 12);
+export function midiToFreq(midi: number, referencePitchHz = 440): number {
+  const safeRef =
+    Number.isFinite(referencePitchHz) && referencePitchHz > 0 ? referencePitchHz : 440;
+  return safeRef * Math.pow(2, (midi - 69) / 12);
 }
 
 export function getNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {

@@ -863,6 +863,47 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     [beatsPerBar, layerMap, notes, onAuditionNote, onChangeNotes, sections, selectedIds],
   );
 
+  const handleCopySelectedToLayer = useCallback(
+    (targetLayerId: string) => {
+      if (selectedIds.size === 0) return;
+      const targetLayer = layerMap.get(targetLayerId);
+      if (!targetLayer || targetLayer.locked) return;
+
+      const sourceNotes = notes.filter((n) => selectedIds.has(n.id));
+      if (sourceNotes.length === 0) return;
+
+      const copiedNotes: NoteItem[] = sourceNotes.map((n) => ({
+        ...n,
+        id: makeId('n'),
+        layerId: targetLayerId,
+      }));
+
+      onChangeNotes((prev) => [...prev, ...copiedNotes]);
+      setSelectedColRange(null);
+
+      if (!targetLayer.hidden && !targetLayer.muted) {
+        onSelectActiveLayer(targetLayerId);
+        setSelectedIds(
+          new Set(
+            copiedNotes
+              .filter((n) => isNoteSelectable(n, layerMap, sections, beatsPerBar))
+              .map((n) => n.id),
+          ),
+        );
+      }
+    },
+    [
+      beatsPerBar,
+      layerMap,
+      notes,
+      onChangeNotes,
+      onSelectActiveLayer,
+      sections,
+      selectedIds,
+      setSelectedIds,
+    ],
+  );
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2569,6 +2610,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               onPaste={handlePaste}
               hasSelection={selectedIds.size > 0}
               hasClipboard={clipboard.length > 0}
+              layers={layers}
+              activeLayerId={activeLayerId}
+              onCopySelectedToLayer={handleCopySelectedToLayer}
               onTransposeOctave={handleTransposeOctave}
               onDeleteSelected={handleDeleteSelected}
               onUndo={onUndo}

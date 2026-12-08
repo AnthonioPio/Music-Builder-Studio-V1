@@ -133,6 +133,13 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
     typeof input.beatsPerBar === 'number' && input.beatsPerBar >= 1 && input.beatsPerBar <= 16
       ? Math.round(input.beatsPerBar)
       : base.beatsPerBar;
+  const pitchFrequency =
+    typeof input.pitchFrequency === 'number' &&
+    Number.isFinite(input.pitchFrequency) &&
+    input.pitchFrequency >= 300 &&
+    input.pitchFrequency <= 600
+      ? Math.round(input.pitchFrequency * 100) / 100
+      : (base.pitchFrequency ?? 440);
 
   const rawNotes: NoteItem[] = Array.isArray(input.notes)
     ? input.notes
@@ -242,6 +249,7 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
     bars,
     bpm,
     beatsPerBar,
+    pitchFrequency,
     notes: rawNotes,
     layers,
     sections,
@@ -262,6 +270,11 @@ export function serializeProjectToCleanJson(project: ProjectData, includeStudioM
     bars: project.bars,
     bpm: project.bpm,
     beatsPerBar: project.beatsPerBar,
+    ...(typeof project.pitchFrequency === 'number' && project.pitchFrequency !== 440
+      ? { pitchFrequency: project.pitchFrequency }
+      : includeStudioMeta
+        ? { pitchFrequency: project.pitchFrequency ?? 440 }
+        : {}),
     notes: project.notes.map((n) => ({
       id: n.id,
       midi: n.midi,

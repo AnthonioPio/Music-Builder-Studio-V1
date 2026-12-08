@@ -53,10 +53,11 @@ export function scheduleInstrumentNote(
   startTime: number,
   durationSec: number,
   velocity: number,
+  referencePitchHz = 440,
 ): void {
   const mod = instrumentMap.get(instrumentId) ?? instrumentModules[0];
   if (!mod) return;
-  const freq = midiToFreq(midi);
+  const freq = midiToFreq(midi, referencePitchHz);
   const vel = Math.max(0.05, Math.min(1, velocity));
   const safeDur = Math.max(0.04, durationSec);
 
@@ -66,6 +67,7 @@ export function scheduleInstrumentNote(
       destination,
       instrumentId: mod.id,
       midi,
+      referencePitchHz,
       startTime,
       durationSec: safeDur,
       velocity: vel,
@@ -79,6 +81,7 @@ export function scheduleInstrumentNote(
     destination,
     midi,
     freq,
+    referencePitchHz,
     startTime,
     durationSec: safeDur,
     velocity: vel,

@@ -5,6 +5,7 @@ export interface InstrumentNoteContext {
   destination: AudioNode;
   midi: number;
   freq: number;
+  referencePitchHz?: number;
   startTime: number;
   durationSec: number;
   velocity: number;

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { IsolationRange, SelectSubMode, TimelineTool } from '../types/music';
+import type { IsolationRange, Layer, SelectSubMode, TimelineTool } from '../types/music';
 import {
   SvgAddSelection,
   SvgChevronDown,
@@ -10,6 +10,7 @@ import {
   SvgErase,
   SvgInspector,
   SvgIsolation,
+  SvgLock,
   SvgMove,
   SvgPan,
   SvgPaste,
@@ -52,6 +53,9 @@ interface TimelineFloatingToolbarProps {
   onPaste: () => void;
   hasSelection: boolean;
   hasClipboard: boolean;
+  layers: Layer[];
+  activeLayerId: string;
+  onCopySelectedToLayer: (targetLayerId: string) => void;
   onTransposeOctave: (octaveDelta: -1 | 1) => void;
   onDeleteSelected: () => void;
   onUndo: () => void;
@@ -119,6 +123,9 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
   onPaste,
   hasSelection,
   hasClipboard,
+  layers,
+  activeLayerId,
+  onCopySelectedToLayer,
   onTransposeOctave,
   onDeleteSelected,
   onUndo,
@@ -772,6 +779,54 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
                   <span>+1 Oct</span>
                   <span className="text-[10px] text-slate-400">↑</span>
                 </button>
+              </div>
+              <div className="pt-1 border-t border-white/[0.07] space-y-1">
+                <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                  Copy Selected to Layer
+                </div>
+                <div className="max-h-36 overflow-y-auto studio-scroll space-y-0.5 px-0.5">
+                  {layers.map((layer) => {
+                    const isLocked = Boolean(layer.locked);
+                    const isActive = layer.id === activeLayerId;
+                    return (
+                      <button
+                        key={layer.id}
+                        type="button"
+                        role="menuitem"
+                        disabled={isLocked}
+                        onClick={() => {
+                          onCopySelectedToLayer(layer.id);
+                          setOpenMenu(null);
+                        }}
+                        title={
+                          isLocked
+                            ? `${layer.name} is locked`
+                            : `Copy selected notes to ${layer.name}`
+                        }
+                        className="w-full px-2 py-1.5 rounded-lg text-left text-xs text-slate-200 hover:bg-white/[0.06] disabled:opacity-40 disabled:pointer-events-none flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: layer.color }}
+                          />
+                          <span className="truncate">{layer.name}</span>
+                        </span>
+                        <span className="text-[10px] font-mono-tabular text-slate-400 shrink-0 flex items-center gap-1">
+                          {isLocked ? (
+                            <SvgLock className="w-3 h-3 text-amber-400" />
+                          ) : isActive ? (
+                            'Active'
+                          ) : layer.hidden ? (
+                            'Hidden'
+                          ) : (
+                            ''
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               <button
                 type="button"

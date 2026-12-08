@@ -553,6 +553,7 @@ export class SampleEngine {
     destination: AudioNode;
     instrumentId: InstrumentId;
     midi: number;
+    referencePitchHz?: number;
     startTime: number;
     durationSec: number;
     velocity: number;
@@ -598,8 +599,15 @@ export class SampleEngine {
 
     const { ctx, destination, startTime, durationSec, velocity } = params;
     const t0 = Math.max(ctx.currentTime, startTime);
-    const playbackRate =
+    const pitchScale =
+      typeof params.referencePitchHz === 'number' &&
+      Number.isFinite(params.referencePitchHz) &&
+      params.referencePitchHz > 0
+        ? params.referencePitchHz / 440
+        : 1;
+    const baseRate =
       matchedMidi === clampedMidi ? 1 : Math.pow(2, (clampedMidi - matchedMidi) / 12);
+    const playbackRate = baseRate * pitchScale;
 
     const metrics = this.getBufferMetrics(buffer);
 
