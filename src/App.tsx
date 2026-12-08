@@ -2,16 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { audioEngine } from './audio/AudioEngine';
 import { sampleEngine } from './audio/samples/sampleEngine';
 import { ClearConfirmModal } from './components/ClearConfirmModal';
-import { GuitarView } from './components/GuitarView';
+import { InstrumentView } from './components/InstrumentView';
 import { JsonModal } from './components/JsonModal';
 import { LayersSectionsView } from './components/LayersSectionsView';
+import { MixerView } from './components/MixerView';
 import { MusicSheetView } from './components/MusicSheetView';
-import { PianoView } from './components/PianoView';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { TimelineView } from './components/TimelineView';
-import { ToneMixerView } from './components/ToneMixerView';
 import { TopToolbar } from './components/TopToolbar';
-import { VolumeMixerView } from './components/VolumeMixerView';
 import { WavExportModal } from './components/WavExportModal';
 import {
   LAYER_COLORS,
@@ -21,8 +19,10 @@ import {
 } from './constants/audioCatalog';
 import type {
   ExportableSongJson,
+  InstrumentSubView,
   IsolationRange,
   Layer,
+  MixerSubView,
   NoteItem,
   ProjectData,
   Section,
@@ -37,7 +37,7 @@ import {
   saveAllProjects,
 } from './utils/projectStorage';
 import { appendLayerToToneGraph, syncToneGraphWithLayers } from './utils/toneGraph';
-import { getProjectViewMemory } from './utils/viewMemory';
+import { getProjectViewMemory, setProjectViewMemory } from './utils/viewMemory';
 
 export default function App() {
   const [projects, setProjects] = useState<ProjectData[]>(() => loadSavedProjects());
@@ -51,6 +51,12 @@ export default function App() {
   );
 
   const [viewMode, setViewMode] = useState<ViewMode>('timeline');
+  const [instrumentSubViewByProject, setInstrumentSubViewByProject] = useState<
+    Record<string, InstrumentSubView>
+  >({});
+  const [mixerSubViewByProject, setMixerSubViewByProject] = useState<
+    Record<string, MixerSubView>
+  >({});
   const [activeLayerId, setActiveLayerId] = useState<string>(() => project.layers[0]?.id ?? 'layer_main');
   const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(() => new Set());
 
@@ -1061,6 +1067,31 @@ export default function App() {
     });
   }, [project.id]);
 
+  const activeInstrumentSubView: InstrumentSubView =
+    instrumentSubViewByProject[project.id] ??
+    getProjectViewMemory(project.id).instrumentSubView ??
+    'piano';
+  const activeMixerSubView: MixerSubView =
+    mixerSubViewByProject[project.id] ??
+    getProjectViewMemory(project.id).mixerSubView ??
+    'volume';
+
+  const handleChangeInstrumentSubView = useCallback(
+    (next: InstrumentSubView) => {
+      setProjectViewMemory(project.id, 'instrumentSubView', next);
+      setInstrumentSubViewByProject((prev) => ({ ...prev, [project.id]: next }));
+    },
+    [project.id],
+  );
+
+  const handleChangeMixerSubView = useCallback(
+    (next: MixerSubView) => {
+      setProjectViewMemory(project.id, 'mixerSubView', next);
+      setMixerSubViewByProject((prev) => ({ ...prev, [project.id]: next }));
+    },
+    [project.id],
+  );
+
   return (
     <div className="h-dvh w-screen overflow-hidden flex flex-col bg-[#0B0E14] text-slate-100">
       <TopToolbar
@@ -1175,28 +1206,10 @@ export default function App() {
       )}
 
       {viewMode === 'mixer' && (
-        <ToneMixerView
+        <MixerView
           key={project.id}
-          project={project}
-          onChangeToneGraph={handleChangeToneGraph}
-          onRecordHistory={handleRecordMixerHistory}
-          onUndo={handleUndoMixer}
-          onRedo={handleRedoMixer}
-          canUndo={canUndoMixer}
-          canRedo={canRedoMixer}
-          onUpdateLayer={handleUpdateLayer}
-          onAuditionLayer={(lid) => handleAuditionNote(60, lid)}
-          onDeleteCustomEffect={handleDeleteCustomEffect}
-          onApplyCustomEffectToLayer={(cfxId, lid) =>
-            handleApplyCustomEffectToLayer(cfxId, lid, true)
-          }
-          onTogglePlayStop={handleTogglePlayStop}
-        />
-      )}
-
-      {viewMode === 'volume' && (
-        <VolumeMixerView
-          key={project.id}
+          subView={activeMixerSubView}
+          onChangeSubView={handleChangeMixerSubView}
           project={project}
           activeLayerId={activeLayerId}
           rulerBeat={rulerBeat}
@@ -1214,27 +1227,26 @@ export default function App() {
           onUpdateLayer={handleUpdateLayer}
           onUpdateSection={handleUpdateSection}
           onAddSection={handleAddSection}
-        />
-      )}
-
-      {viewMode === 'piano' && (
-        <PianoView
-          key={project.id}
-          project={project}
-          activeLayerId={activeLayerId}
-          rulerBeat={rulerBeat}
-          playheadBeat={playheadBeat}
-          isPlaying={isPlaying}
-          onSetRulerBeat={handleSetRulerBeat}
-          onAuditionNote={handleAuditionNote}
+          onChangeToneGraph={handleChangeToneGraph}
+          onRecordMixerHistory={handleRecordMixerHistory}
+          onUndoMixer={handleUndoMixer}
+          onRedoMixer={handleRedoMixer}
+          canUndoMixer={canUndoMixer}
+          canRedoMixer={canRedoMixer}
+          onAuditionLayer={(lid) => handleAuditionNote(60, lid)}
+          onDeleteCustomEffect={handleDeleteCustomEffect}
+          onApplyCustomEffectToLayer={(cfxId, lid) =>
+            handleApplyCustomEffectToLayer(cfxId, lid, true)
+          }
           onTogglePlayStop={handleTogglePlayStop}
-          onUpdateLayer={handleUpdateLayer}
         />
       )}
 
-      {viewMode === 'guitar' && (
-        <GuitarView
+      {viewMode === 'instruments' && (
+        <InstrumentView
           key={project.id}
+          subView={activeInstrumentSubView}
+          onChangeSubView={handleChangeInstrumentSubView}
           project={project}
           activeLayerId={activeLayerId}
           rulerBeat={rulerBeat}

@@ -7,6 +7,7 @@ const DEFAULT_CATEGORIES: InstrumentCategory[] = [
   'Keyboard',
   'Strings',
   'Wind & Brass',
+  'Percussion',
   'Electronic Instruments',
 ];
 

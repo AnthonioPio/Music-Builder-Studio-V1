@@ -1,4 +1,6 @@
 import type {
+  InstrumentSubView,
+  MixerSubView,
   MixerTool,
   SelectSubMode,
   TimelineTool,
@@ -86,6 +88,8 @@ export interface ProjectViewsMemory {
   volume?: VolumeMixerViewMemory;
   piano?: PianoViewMemory;
   guitar?: GuitarViewMemory;
+  instrumentSubView?: InstrumentSubView;
+  mixerSubView?: MixerSubView;
 }
 
 const memoryByProject = new Map<string, ProjectViewsMemory>();

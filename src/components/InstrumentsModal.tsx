@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { sampleEngine } from '../audio/samples/sampleEngine';
-import type { SoundEngineMode } from '../audio/samples/soundfontMap';
+import { getAllSampledInstrumentIds, type SoundEngineMode } from '../audio/samples/soundfontMap';
 import { EFFECTS, INSTRUMENT_CATEGORIES, INSTRUMENTS } from '../constants/audioCatalog';
 import type { CustomToneEffect, EffectId, InstrumentId, Layer } from '../types/music';
 import { SvgCheck, SvgClose, SvgEffects, SvgInstrument, SvgPlay } from './Icons';
@@ -70,7 +70,7 @@ export const InstrumentsModal: React.FC<InstrumentsModalProps> = ({
 
   const handleCacheAll = async () => {
     if (cachingProgress || soundMode === 'synth') return;
-    setCachingProgress({ done: 0, total: 21 });
+    setCachingProgress({ done: 0, total: getAllSampledInstrumentIds().length });
     try {
       await sampleEngine.cacheAllInstruments(soundMode, (done, total) => {
         setCachingProgress({ done, total });

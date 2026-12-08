@@ -6,19 +6,17 @@ import {
   SvgClear,
   SvgFolder,
   SvgFollowPlayhead,
-  SvgGuitarView,
+  SvgInstrument,
   SvgLayersView,
   SvgLoop,
   SvgMixerView,
   SvgPause,
-  SvgPianoView,
   SvgPlay,
   SvgReturn,
   SvgSheetView,
   SvgStop,
   SvgTimeScale,
   SvgTimelineView,
-  SvgVolumeMixerView,
 } from './Icons';
 
 interface TopToolbarProps {
@@ -333,43 +331,19 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               }`}
             >
               <SvgMixerView className="w-3.5 h-4" />
-              <span>Tone Mixer</span>
+              <span>Mixer</span>
             </button>
             <button
               type="button"
-              onClick={() => onChangeView('volume')}
+              onClick={() => onChangeView('instruments')}
               className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                viewMode === 'volume'
+                viewMode === 'instruments'
                   ? 'bg-amber-500 text-slate-950 font-semibold'
                   : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
               }`}
             >
-              <SvgVolumeMixerView className="w-3.5 h-3.5" />
-              <span>Volume Mixer</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeView('piano')}
-              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                viewMode === 'piano'
-                  ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
-              }`}
-            >
-              <SvgPianoView className="w-3.5 h-3.5" />
-              <span>Piano</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeView('guitar')}
-              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                viewMode === 'guitar'
-                  ? 'bg-amber-500 text-slate-950 font-semibold'
-                  : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
-              }`}
-            >
-              <SvgGuitarView className="w-3.5 h-3.5" />
-              <span>Guitar</span>
+              <SvgInstrument className="w-3.5 h-3.5" />
+              <span>Instrument</span>
             </button>
           </nav>
 

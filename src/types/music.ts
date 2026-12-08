@@ -1,4 +1,8 @@
-export type ViewMode = 'timeline' | 'layers' | 'sheet' | 'mixer' | 'volume' | 'piano' | 'guitar';
+export type InstrumentSubView = 'piano' | 'guitar';
+
+export type MixerSubView = 'volume' | 'tone';
+
+export type ViewMode = 'timeline' | 'layers' | 'sheet' | 'mixer' | 'instruments';
 
 export type TimelineTool = 'draw' | 'move' | 'erase' | 'select' | 'pan';
 
