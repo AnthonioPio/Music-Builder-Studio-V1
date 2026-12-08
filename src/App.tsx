@@ -794,6 +794,14 @@ export default function App() {
             : layer,
         );
 
+        const scaledSpeedEnvelope =
+          options.scaleStructure && p.speedEnvelope && p.speedEnvelope.length > 0
+            ? p.speedEnvelope.map((pt) => ({
+                ...pt,
+                beat: roundToStep(pt.beat * factor, 0),
+              }))
+            : p.speedEnvelope;
+
         return {
           ...p,
           bars: nextBars,
@@ -802,6 +810,7 @@ export default function App() {
           notes: scaledNotes,
           sections: nextSections,
           isolation: nextIsolation,
+          speedEnvelope: scaledSpeedEnvelope,
         };
       };
 
@@ -1145,6 +1154,9 @@ export default function App() {
           onUpdateSection={handleUpdateSection}
           isolation={project.isolation}
           onUpdateIsolation={handleUpdateIsolation}
+          speedEnvelope={project.speedEnvelope}
+          onChangeBpm={(bpm) => updateProject((p) => ({ ...p, bpm }))}
+          onChangeSpeedEnvelope={(speedEnvelope) => updateProject((p) => ({ ...p, speedEnvelope }))}
           selectedIds={selectedNoteIds}
           onChangeSelectedIds={setSelectedNoteIds}
           rulerBeat={rulerBeat}
@@ -1241,6 +1253,8 @@ export default function App() {
             handleApplyCustomEffectToLayer(cfxId, lid, true)
           }
           onTogglePlayStop={handleTogglePlayStop}
+          onChangeBpm={(bpm) => updateProject((p) => ({ ...p, bpm }))}
+          onChangeSpeedEnvelope={(speedEnvelope) => updateProject((p) => ({ ...p, speedEnvelope }))}
         />
       )}
 

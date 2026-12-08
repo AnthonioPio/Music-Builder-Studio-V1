@@ -1,6 +1,6 @@
 export type InstrumentSubView = 'piano' | 'guitar';
 
-export type MixerSubView = 'volume' | 'tone';
+export type MixerSubView = 'volume' | 'tone' | 'speed';
 
 export type ViewMode = 'timeline' | 'layers' | 'sheet' | 'mixer' | 'instruments';
 
@@ -53,6 +53,12 @@ export interface SectionVolumePoint {
   id: string;
   progress: number;
   volume: number;
+}
+
+export interface SpeedPoint {
+  id: string;
+  beat: number;
+  bpm: number;
 }
 
 export interface NoteItem {
@@ -165,6 +171,7 @@ export interface ProjectData {
   bpm: number;
   beatsPerBar: number;
   pitchFrequency?: number;
+  speedEnvelope?: SpeedPoint[];
   notes: NoteItem[];
   layers: Layer[];
   sections: Section[];
@@ -184,6 +191,7 @@ export interface ExportableSongJson {
   bpm: number;
   beatsPerBar: number;
   pitchFrequency?: number;
+  speedEnvelope?: SpeedPoint[];
   notes: NoteItem[];
   layers?: Layer[];
   sections?: Section[];

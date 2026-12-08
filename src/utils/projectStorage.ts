@@ -6,7 +6,7 @@ import {
   SECTION_COLORS,
 } from '../constants/audioCatalog';
 import { CHRONO_TRIGGER_SAMPLE } from '../constants/sampleProjects';
-import type { ExportableSongJson, Layer, NoteItem, ProjectData } from '../types/music';
+import type { ExportableSongJson, Layer, NoteItem, ProjectData, SpeedPoint } from '../types/music';
 import { syncToneGraphWithLayers } from './toneGraph';
 
 const STORAGE_KEY = 'cadence_studio_projects_v1';
@@ -243,6 +243,17 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
 
   const customEffects = Array.isArray(input.customEffects) ? input.customEffects : [];
 
+  const speedEnvelope: SpeedPoint[] = Array.isArray(input.speedEnvelope)
+    ? input.speedEnvelope
+        .filter((p) => p && typeof p.beat === 'number' && typeof p.bpm === 'number')
+        .map((p) => ({
+          id: typeof p.id === 'string' && p.id ? p.id : makeId('sp'),
+          beat: Math.max(0, Number(p.beat)),
+          bpm: Math.max(20, Math.min(320, Math.round(Number(p.bpm) * 10) / 10)),
+        }))
+        .sort((a, b) => a.beat - b.beat)
+    : [];
+
   return {
     id,
     name,
@@ -250,6 +261,7 @@ export function normalizeProject(input: Partial<ExportableSongJson>): ProjectDat
     bpm,
     beatsPerBar,
     pitchFrequency,
+    ...(speedEnvelope.length > 0 ? { speedEnvelope } : {}),
     notes: rawNotes,
     layers,
     sections,
@@ -275,6 +287,15 @@ export function serializeProjectToCleanJson(project: ProjectData, includeStudioM
       : includeStudioMeta
         ? { pitchFrequency: project.pitchFrequency ?? 440 }
         : {}),
+    ...(project.speedEnvelope && project.speedEnvelope.length > 0
+      ? {
+          speedEnvelope: project.speedEnvelope.map((p) => ({
+            id: p.id,
+            beat: Number(p.beat.toFixed(5)),
+            bpm: Number(p.bpm.toFixed(2)),
+          })),
+        }
+      : {}),
     notes: project.notes.map((n) => ({
       id: n.id,
       midi: n.midi,

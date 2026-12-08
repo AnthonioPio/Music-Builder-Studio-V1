@@ -21,6 +21,7 @@ import type {
   NoteItem,
   Section,
   SelectSubMode,
+  SpeedPoint,
   TimelineTool,
 } from '../types/music';
 import { makeId } from '../utils/projectStorage';
@@ -68,6 +69,9 @@ interface TimelineViewProps {
   onUpdateSection: (id: string, patch: Partial<Section>) => void;
   isolation: IsolationRange;
   onUpdateIsolation: (patch: Partial<IsolationRange>) => void;
+  speedEnvelope?: SpeedPoint[];
+  onChangeBpm: (bpm: number) => void;
+  onChangeSpeedEnvelope: (next: SpeedPoint[]) => void;
   selectedIds: Set<string>;
   onChangeSelectedIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   rulerBeat: number;
@@ -132,6 +136,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   onUpdateSection,
   isolation,
   onUpdateIsolation,
+  speedEnvelope,
+  onChangeBpm,
+  onChangeSpeedEnvelope,
   selectedIds,
   onChangeSelectedIds: setSelectedIds,
   rulerBeat,
@@ -2714,12 +2721,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           />
         </div>
 
-        {/* Synchronized Single Volume Graph Below Note Graph */}
+        {/* Synchronized Graphs Panel Below Note Graph */}
         <TimelineVolumePanel
           layers={layers}
           sections={sections}
           activeLayerId={activeLayerId}
           bars={bars}
+          bpm={bpm}
           beatsPerBar={beatsPerBar}
           beatWidth={beatWidth}
           scrollX={scrollX}
@@ -2730,6 +2738,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           playheadBeat={playheadBeat}
           isPlaying={isPlaying}
           isolation={isolation}
+          speedEnvelope={speedEnvelope}
+          onChangeBpm={onChangeBpm}
+          onChangeSpeedEnvelope={onChangeSpeedEnvelope}
           onPanHorizontal={(nextX) => setScrollX(clampScroll(nextX, scrollY).x)}
           onZoomHorizontal={(factor, anchorX) => handleZoom(factor, anchorX)}
           onUpdateLayer={onUpdateLayer}

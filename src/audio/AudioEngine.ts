@@ -13,6 +13,12 @@ import type {
   Layer,
   ProjectData,
 } from '../types/music';
+import {
+  type PlayableTimeMap,
+  buildPlayableTimeMap,
+  playableOffsetToTimeSec,
+  timeSecToPlayableOffset,
+} from '../utils/speedAutomation';
 import { wouldCreateCycle } from '../utils/toneGraph';
 import {
   computeCombinedVolumeCheckpoints,
@@ -180,8 +186,14 @@ export class StudioAudioEngine {
   private currentBeat = 0;
   private lastAnchorTime = 0;
   private lastAnchorPlayableBeat = 0;
+  private lastAnchorPlayableTimeSec = 0;
   private scheduledUntilPlayableBeat = 0;
   private activeSegments: BeatSegment[] = [];
+  private activeTimeMap: PlayableTimeMap = {
+    intervals: [],
+    totalPlayableBeats: 0,
+    totalDurationSec: 0,
+  };
   private totalPlayableBeats = 0;
   private scheduledNoteIds = new Set<string>();
 
@@ -262,8 +274,8 @@ export class StudioAudioEngine {
       const now = this.ctx.currentTime;
       const prevProj = this.projectSnapshot;
       const elapsed = Math.max(0, now - this.lastAnchorTime);
-      const prevSecPerBeat = 60 / prevProj.bpm;
-      const currOffset = this.lastAnchorPlayableBeat + elapsed / prevSecPerBeat;
+      const currTimeSec = this.lastAnchorPlayableTimeSec + elapsed;
+      const currOffset = timeSecToPlayableOffset(currTimeSec, this.activeTimeMap);
       const currSongBeat = playableOffsetToSongBeat(currOffset, this.activeSegments);
 
       const { segments: nextSegments, totalPlayable } = this.computePlayableRange(project);
@@ -274,9 +286,17 @@ export class StudioAudioEngine {
             seg.startBeat !== this.activeSegments[i]?.startBeat ||
             seg.endBeat !== this.activeSegments[i]?.endBeat,
         );
+      const speedChanged =
+        prevProj.bpm !== project.bpm || prevProj.speedEnvelope !== project.speedEnvelope;
 
-      if (prevProj.bpm !== project.bpm || segmentsChanged) {
+      if (speedChanged || segmentsChanged) {
+        const nextTimeMap = buildPlayableTimeMap(
+          nextSegments,
+          project.bpm,
+          project.speedEnvelope,
+        );
         this.activeSegments = nextSegments;
+        this.activeTimeMap = nextTimeMap;
         this.totalPlayableBeats = totalPlayable;
         if (totalPlayable <= 0.0001) {
           this.stopPlayback();
@@ -290,6 +310,7 @@ export class StudioAudioEngine {
           nextOffset = loop ? 0 : totalPlayable;
         }
         this.lastAnchorPlayableBeat = nextOffset;
+        this.lastAnchorPlayableTimeSec = playableOffsetToTimeSec(nextOffset, nextTimeMap);
         this.lastAnchorTime = now;
         this.scheduledUntilPlayableBeat = nextOffset;
         if (segmentsChanged) {
@@ -574,12 +595,21 @@ export class StudioAudioEngine {
     this.onPlaybackStop = onEnded;
 
     this.activeSegments = segments;
+    this.activeTimeMap = buildPlayableTimeMap(
+      segments,
+      project.bpm,
+      project.speedEnvelope,
+    );
     this.totalPlayableBeats = totalPlayable;
 
     const initialSongBeat = playableOffsetToSongBeat(startOffset, segments);
     this.isPlaying = true;
     this.currentBeat = initialSongBeat;
     this.lastAnchorPlayableBeat = startOffset;
+    this.lastAnchorPlayableTimeSec = playableOffsetToTimeSec(
+      startOffset,
+      this.activeTimeMap,
+    );
     this.lastAnchorTime = ctx.currentTime + 0.04;
     this.scheduledUntilPlayableBeat = startOffset;
     this.scheduledNoteIds.clear();
@@ -597,20 +627,21 @@ export class StudioAudioEngine {
       if (!this.isPlaying || !this.ctx || !this.projectSnapshot) return;
       const proj = this.projectSnapshot;
       const elapsed = Math.max(0, this.ctx.currentTime - this.lastAnchorTime);
-      const secPerBeat = 60 / proj.bpm;
-      let offsetNow = this.lastAnchorPlayableBeat + elapsed / secPerBeat;
+      let timeNowSec = this.lastAnchorPlayableTimeSec + elapsed;
+      const totalDurSec = this.activeTimeMap.totalDurationSec;
 
-      const totalPlayableNow = this.totalPlayableBeats;
       const activeRangeStart = proj.isolation.enabled
         ? Math.min(proj.isolation.pointABeat, proj.isolation.pointBBeat)
         : 0;
 
-      if (offsetNow >= totalPlayableNow) {
-        if (this.loopEnabled && totalPlayableNow > 0.0001) {
-          offsetNow = offsetNow % totalPlayableNow;
-          this.lastAnchorPlayableBeat = offsetNow;
+      if (timeNowSec >= totalDurSec) {
+        if (this.loopEnabled && totalDurSec > 0.0001) {
+          timeNowSec = timeNowSec % totalDurSec;
+          const loopedOffset = timeSecToPlayableOffset(timeNowSec, this.activeTimeMap);
+          this.lastAnchorPlayableTimeSec = timeNowSec;
+          this.lastAnchorPlayableBeat = loopedOffset;
           this.lastAnchorTime = this.ctx.currentTime;
-          this.scheduledUntilPlayableBeat = offsetNow;
+          this.scheduledUntilPlayableBeat = loopedOffset;
           this.scheduledNoteIds.clear();
           this.scheduleWindow();
         } else {
@@ -621,6 +652,7 @@ export class StudioAudioEngine {
         }
       }
 
+      const offsetNow = timeSecToPlayableOffset(timeNowSec, this.activeTimeMap);
       const beatNow = playableOffsetToSongBeat(offsetNow, this.activeSegments);
       this.currentBeat = beatNow;
       this.onBeatUpdate?.(beatNow);
@@ -638,6 +670,7 @@ export class StudioAudioEngine {
     }
     const mappedBeat = playableOffsetToSongBeat(offset, this.activeSegments);
     this.lastAnchorPlayableBeat = offset;
+    this.lastAnchorPlayableTimeSec = playableOffsetToTimeSec(offset, this.activeTimeMap);
     this.lastAnchorTime = this.ctx.currentTime + 0.02;
     this.scheduledUntilPlayableBeat = offset;
     this.scheduledNoteIds.clear();
@@ -943,7 +976,9 @@ export class StudioAudioEngine {
     startBeat: number,
     endBeat: number,
     startTimeSec: number,
-    secPerBeat: number,
+    timeMap: PlayableTimeMap,
+    segPlayableMinusSongBeat: number,
+    noteStartPlayableTimeSec: number,
   ): AudioNode {
     const checkpoints = computeCombinedVolumeCheckpoints(
       layer,
@@ -965,7 +1000,11 @@ export class StudioAudioEngine {
     envGain.gain.setValueAtTime(Math.max(0, first), t0);
     for (let i = 1; i < checkpoints.length; i++) {
       const cp = checkpoints[i];
-      const t = t0 + Math.max(0.005, (cp.beat - startBeat) * secPerBeat);
+      const cpTimeSec = playableOffsetToTimeSec(
+        cp.beat + segPlayableMinusSongBeat,
+        timeMap,
+      );
+      const t = t0 + Math.max(0.005, cpTimeSec - noteStartPlayableTimeSec);
       envGain.gain.linearRampToValueAtTime(Math.max(0, cp.gain), t);
     }
     envGain.connect(targetInput);
@@ -976,13 +1015,15 @@ export class StudioAudioEngine {
     if (!this.isPlaying || !this.ctx || !this.projectSnapshot) return;
     if (this.activeSegments.length === 0 || this.totalPlayableBeats <= 0) return;
     const proj = this.projectSnapshot;
-    const secPerBeat = 60 / proj.bpm;
-    const lookaheadBeats = 0.25 / secPerBeat;
     const elapsed = Math.max(0, this.ctx.currentTime - this.lastAnchorTime);
-    const currentOffset = this.lastAnchorPlayableBeat + elapsed / secPerBeat;
+    const songTimeNowSec = this.lastAnchorPlayableTimeSec + elapsed;
+    const lookaheadSongTimeSec = songTimeNowSec + 0.25;
 
     const windowStart = Math.max(0, this.scheduledUntilPlayableBeat);
-    const windowEnd = Math.min(this.totalPlayableBeats, currentOffset + lookaheadBeats);
+    const windowEnd = Math.min(
+      this.totalPlayableBeats,
+      timeSecToPlayableOffset(lookaheadSongTimeSec, this.activeTimeMap),
+    );
 
     if (windowEnd <= windowStart) return;
 
@@ -1011,12 +1052,21 @@ export class StudioAudioEngine {
         }
         if (!targetInput) continue;
 
+        const noteStartPlayableSec = playableOffsetToTimeSec(
+          notePlayableStart,
+          this.activeTimeMap,
+        );
         const noteStartTime =
-          this.lastAnchorTime + (notePlayableStart - this.lastAnchorPlayableBeat) * secPerBeat;
+          this.lastAnchorTime + (noteStartPlayableSec - this.lastAnchorPlayableTimeSec);
         if (noteStartTime < this.ctx.currentTime - 0.05) continue;
 
         const maxNoteEndBeat = Math.min(note.startBeat + note.duration, seg.endBeat);
-        const durSec = Math.max(0.04, (maxNoteEndBeat - note.startBeat) * secPerBeat);
+        const noteEndPlayable = seg.playableStart + (maxNoteEndBeat - seg.startBeat);
+        const noteEndPlayableSec = playableOffsetToTimeSec(
+          noteEndPlayable,
+          this.activeTimeMap,
+        );
+        const durSec = Math.max(0.04, noteEndPlayableSec - noteStartPlayableSec);
         const clampedStartSec = Math.max(this.ctx.currentTime, noteStartTime);
 
         const noteDest = this.createNoteEnvelopeGain(
@@ -1027,7 +1077,9 @@ export class StudioAudioEngine {
           note.startBeat,
           maxNoteEndBeat,
           clampedStartSec,
-          secPerBeat,
+          this.activeTimeMap,
+          seg.playableStart - seg.startBeat,
+          noteStartPlayableSec,
         );
 
         scheduleInstrumentNote(
@@ -1058,12 +1110,16 @@ export class StudioAudioEngine {
 
     try {
       const sampleRate = 44100;
-      const secPerBeat = 60 / project.bpm;
-      const { segments, totalPlayable } = this.computePlayableRange(project);
+      const { segments } = this.computePlayableRange(project);
+      const timeMap = buildPlayableTimeMap(
+        segments,
+        project.bpm,
+        project.speedEnvelope,
+      );
 
       const tailSeconds = 1.8;
-      const activeBeats = Math.max(0.25, totalPlayable);
-      const durationSec = activeBeats * secPerBeat + tailSeconds;
+      const activeSec = Math.max(0.15, timeMap.totalDurationSec);
+      const durationSec = activeSec + tailSeconds;
       const totalSamples = Math.ceil(durationSec * sampleRate);
 
       const offlineCtx = new OfflineAudioContext(2, totalSamples, sampleRate);
@@ -1089,9 +1145,9 @@ export class StudioAudioEngine {
           offlineCtx,
           project,
           masterGain,
-          activeLayerIds.size > 0 && totalPlayable > 0,
+          activeLayerIds.size > 0 && timeMap.totalPlayableBeats > 0,
           0,
-          activeBeats * secPerBeat,
+          activeSec,
           activeLayerIds,
         );
         built.layerInputs.forEach((node, lid) => offlineLayerInputs.set(lid, node));
@@ -1110,7 +1166,7 @@ export class StudioAudioEngine {
                   project.customEffects ?? [],
                   true,
                   0,
-                  activeBeats * secPerBeat,
+                  activeSec,
                 )
               : buildEffectChain(
                   offlineCtx,
@@ -1139,9 +1195,13 @@ export class StudioAudioEngine {
         const targetInput = offlineLayerInputs.get(layer.id);
         if (!targetInput) continue;
 
-        const startSec = (seg.playableStart + (note.startBeat - seg.startBeat)) * secPerBeat;
+        const notePlayableStart = seg.playableStart + (note.startBeat - seg.startBeat);
         const clampedEndBeat = Math.min(note.startBeat + note.duration, seg.endBeat);
-        const durSec = Math.max(0.04, (clampedEndBeat - note.startBeat) * secPerBeat);
+        const notePlayableEnd = seg.playableStart + (clampedEndBeat - seg.startBeat);
+
+        const startSec = playableOffsetToTimeSec(notePlayableStart, timeMap);
+        const endSec = playableOffsetToTimeSec(notePlayableEnd, timeMap);
+        const durSec = Math.max(0.04, endSec - startSec);
 
         const noteDest = this.createNoteEnvelopeGain(
           offlineCtx,
@@ -1151,7 +1211,9 @@ export class StudioAudioEngine {
           note.startBeat,
           clampedEndBeat,
           startSec,
-          secPerBeat,
+          timeMap,
+          seg.playableStart - seg.startBeat,
+          startSec,
         );
 
         scheduleInstrumentNote(

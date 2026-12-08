@@ -19,7 +19,7 @@ export interface TimelineViewMemory {
   inspectorOpen: boolean;
   selectedColRange: { startBeat: number; endBeat: number } | null;
   volumeCollapsed: boolean;
-  volumeTab: 'layers' | 'section';
+  volumeTab: 'layers' | 'section' | 'speed';
   volumeTool: 'select' | 'add' | 'pan' | 'zoom';
 }
 

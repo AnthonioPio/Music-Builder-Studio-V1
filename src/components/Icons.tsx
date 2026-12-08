@@ -448,3 +448,12 @@ export const SvgGrid: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
     <line x1="3" y1="15" x2="21" y2="15" />
   </svg>
 );
+
+export const SvgSpeedControl: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <path d="M12 13l4-4" />
+    <path d="M3.34 17a10 10 0 1 1 17.32 0" />
+    <circle cx="12" cy="14" r="1.5" fill="currentColor" />
+    <path d="M6 19h12" />
+  </svg>
+);

@@ -1,6 +1,7 @@
 import React from 'react';
-import type { Layer, MixerSubView, ProjectData, ToneGraph } from '../types/music';
-import { SvgMixerView, SvgVolumeMixerView } from './Icons';
+import type { Layer, MixerSubView, ProjectData, SpeedPoint, ToneGraph } from '../types/music';
+import { SvgMixerView, SvgSpeedControl, SvgVolumeMixerView } from './Icons';
+import { SpeedControlView } from './SpeedControlView';
 import { ToneMixerView } from './ToneMixerView';
 import { VolumeMixerView } from './VolumeMixerView';
 
@@ -31,6 +32,8 @@ interface MixerViewProps {
   onDeleteCustomEffect: (id: string) => void;
   onApplyCustomEffectToLayer: (customEffectId: string, layerId: string) => void;
   onTogglePlayStop: () => void;
+  onChangeBpm: (bpm: number) => void;
+  onChangeSpeedEnvelope: (next: SpeedPoint[]) => void;
 }
 
 type VolumeMixerViewSectionUpdater = React.ComponentProps<typeof VolumeMixerView>['onUpdateSection'];
@@ -59,6 +62,8 @@ export const MixerView: React.FC<MixerViewProps> = ({
   onDeleteCustomEffect,
   onApplyCustomEffectToLayer,
   onTogglePlayStop,
+  onChangeBpm,
+  onChangeSpeedEnvelope,
 }) => {
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#0B0E14] overflow-hidden">
@@ -74,7 +79,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
         <div
           role="tablist"
           aria-label="Mixer Sub Views"
-          className="flex items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-white/[0.08]"
+          className="flex items-center gap-1 p-1 rounded-lg bg-[#0B0E14] border border-white/[0.08] overflow-x-auto studio-scroll"
         >
           <button
             type="button"
@@ -105,6 +110,21 @@ export const MixerView: React.FC<MixerViewProps> = ({
             <SvgMixerView className="w-3.5 h-3.5" />
             <span>Tone Mixer</span>
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subView === 'speed'}
+            onClick={() => onChangeSubView('speed')}
+            className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              subView === 'speed'
+                ? 'bg-emerald-500 text-slate-950 font-semibold'
+                : 'text-slate-300 hover:text-white hover:bg-white/[0.05]'
+            }`}
+          >
+            <SvgSpeedControl className="w-3.5 h-3.5" />
+            <span>Speed Control</span>
+          </button>
         </div>
       </div>
 
@@ -122,7 +142,7 @@ export const MixerView: React.FC<MixerViewProps> = ({
           onUpdateSection={onUpdateSection}
           onAddSection={onAddSection}
         />
-      ) : (
+      ) : subView === 'tone' ? (
         <ToneMixerView
           project={project}
           onChangeToneGraph={onChangeToneGraph}
@@ -136,6 +156,15 @@ export const MixerView: React.FC<MixerViewProps> = ({
           onDeleteCustomEffect={onDeleteCustomEffect}
           onApplyCustomEffectToLayer={onApplyCustomEffectToLayer}
           onTogglePlayStop={onTogglePlayStop}
+        />
+      ) : (
+        <SpeedControlView
+          project={project}
+          rulerBeat={rulerBeat}
+          playheadBeat={playheadBeat}
+          isPlaying={isPlaying}
+          onChangeBpm={onChangeBpm}
+          onChangeSpeedEnvelope={onChangeSpeedEnvelope}
         />
       )}
     </div>

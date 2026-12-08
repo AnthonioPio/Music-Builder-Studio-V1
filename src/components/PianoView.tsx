@@ -15,6 +15,11 @@ import {
   songBeatToPlayableOffset,
 } from '../constants/audioCatalog';
 import type { Layer, ProjectData } from '../types/music';
+import {
+  buildPlayableTimeMap,
+  playableOffsetToTimeSec,
+  timeSecToPlayableOffset,
+} from '../utils/speedAutomation';
 import { getProjectViewMemory, setProjectViewMemory } from '../utils/viewMemory';
 import { SvgChevronDown, SvgLock, SvgMute, SvgVolume } from './Icons';
 
@@ -372,6 +377,14 @@ export const PianoView: React.FC<PianoViewProps> = ({
     () => songBeatToPlayableOffset(activeSongBeat, segments),
     [activeSongBeat, segments],
   );
+  const playableTimeMap = useMemo(
+    () => buildPlayableTimeMap(segments, project.bpm, project.speedEnvelope),
+    [project.bpm, project.speedEnvelope, segments],
+  );
+  const currentPlayableTimeSec = useMemo(
+    () => playableOffsetToTimeSec(currentPlayableOffset, playableTimeMap),
+    [currentPlayableOffset, playableTimeMap],
+  );
 
   const dropdownSections = useMemo(() => {
     const out: Array<{
@@ -438,9 +451,11 @@ export const PianoView: React.FC<PianoViewProps> = ({
     ctx.fillStyle = '#090C12';
     ctx.fillRect(0, 0, width, height);
 
-    const secPerBeat = 60 / project.bpm;
     const pxPerSec = height / fallWindowSec;
-    const visibleWindowBeats = fallWindowSec / secPerBeat;
+    const maxVisiblePlayableBeat = timeSecToPlayableOffset(
+      currentPlayableTimeSec + fallWindowSec,
+      playableTimeMap,
+    );
 
     const visibleSectionRects: Array<{
       sec: (typeof playableSections)[number];
@@ -452,8 +467,12 @@ export const PianoView: React.FC<PianoViewProps> = ({
 
     if (showSections) {
       for (const sec of playableSections) {
-        const deltaStartSec = (sec.playableStart - currentPlayableOffset) * secPerBeat;
-        const deltaEndSec = (sec.playableEnd - currentPlayableOffset) * secPerBeat;
+        const deltaStartSec =
+          playableOffsetToTimeSec(sec.playableStart, playableTimeMap) -
+          currentPlayableTimeSec;
+        const deltaEndSec =
+          playableOffsetToTimeSec(sec.playableEnd, playableTimeMap) -
+          currentPlayableTimeSec;
         if (deltaEndSec < 0 || deltaStartSec > fallWindowSec) continue;
         const yBottom = height - deltaStartSec * pxPerSec;
         const yTop = height - deltaEndSec * pxPerSec;
@@ -490,10 +509,11 @@ export const PianoView: React.FC<PianoViewProps> = ({
     const firstBeatTick = Math.max(0, Math.floor(currentPlayableOffset));
     const lastBeatTick = Math.min(
       Math.ceil(totalPlayableBeats),
-      Math.ceil(currentPlayableOffset + visibleWindowBeats),
+      Math.ceil(maxVisiblePlayableBeat),
     );
     for (let pb = firstBeatTick; pb <= lastBeatTick; pb++) {
-      const deltaSec = (pb - currentPlayableOffset) * secPerBeat;
+      const deltaSec =
+        playableOffsetToTimeSec(pb, playableTimeMap) - currentPlayableTimeSec;
       const y = height - deltaSec * pxPerSec;
       if (y < -2 || y > height + 2) continue;
       const songBeatAtTick = playableOffsetToSongBeat(pb, segments);
@@ -533,8 +553,12 @@ export const PianoView: React.FC<PianoViewProps> = ({
       const geo = keyGeometry.keyByMidi.get(n.midi);
       if (!geo) return;
 
-      const deltaStartSec = (n.playableStart - currentPlayableOffset) * secPerBeat;
-      const deltaEndSec = (n.playableEnd - currentPlayableOffset) * secPerBeat;
+      const deltaStartSec =
+        playableOffsetToTimeSec(n.playableStart, playableTimeMap) -
+        currentPlayableTimeSec;
+      const deltaEndSec =
+        playableOffsetToTimeSec(n.playableEnd, playableTimeMap) -
+        currentPlayableTimeSec;
       if (deltaEndSec < 0 || deltaStartSec > fallWindowSec) return;
 
       const yBottom = height - deltaStartSec * pxPerSec;
@@ -606,14 +630,15 @@ export const PianoView: React.FC<PianoViewProps> = ({
     ctx.fillRect(0, height - 2, width, 2);
   }, [
     currentPlayableOffset,
+    currentPlayableTimeSec,
     fallWindowSec,
     hittingKeysMap,
     isPlaying,
     keyGeometry,
     playableNotes,
     playableSections,
+    playableTimeMap,
     project.beatsPerBar,
-    project.bpm,
     segments,
     showNoteLabels,
     showSections,
