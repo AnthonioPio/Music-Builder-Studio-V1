@@ -31,12 +31,23 @@ export const MAX_MIDI = 107; // B7 (84 semitones = 7 full octaves)
 export const TOTAL_ROWS = MAX_MIDI - MIN_MIDI + 1;
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const FLAT_NOTE_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 
 export function midiToNoteName(midi: number): string {
   const clamped = Math.max(0, Math.min(127, Math.round(midi)));
   const octave = Math.floor(clamped / 12) - 1;
   const note = NOTE_NAMES[clamped % 12];
   return `${note}${octave}`;
+}
+
+export function midiToEnharmonicNoteName(midi: number): string {
+  const clamped = Math.max(0, Math.min(127, Math.round(midi)));
+  const octave = Math.floor(clamped / 12) - 1;
+  const pc = clamped % 12;
+  const sharp = NOTE_NAMES[pc];
+  const flat = FLAT_NOTE_NAMES[pc];
+  if (sharp === flat) return `${sharp}${octave}`;
+  return `${sharp}${octave}/${flat}${octave}`;
 }
 
 export function isBlackKey(midi: number): boolean {

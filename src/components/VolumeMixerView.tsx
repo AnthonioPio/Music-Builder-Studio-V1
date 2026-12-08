@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   getInstrumentDefinition,
   normalizeHexColor,
@@ -10,6 +10,7 @@ import type {
   Section,
   SectionVolumePoint,
 } from '../types/music';
+import { getProjectViewMemory, setProjectViewMemory } from '../utils/viewMemory';
 import {
   SvgCheck,
   SvgChevronDown,
@@ -51,18 +52,55 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
   onUpdateSection,
   onAddSection,
 }) => {
-  const [subView, setSubView] = useState<VolumeSubView>('overview');
+  const savedMemory = useMemo(() => getProjectViewMemory(project.id).volume, [project.id]);
+  const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const scrollTopRef = useRef<number>(savedMemory?.scrollTop ?? 0);
+  const restoredScrollRef = useRef<boolean>(false);
+
+  const [subView, setSubView] = useState<VolumeSubView>(
+    () => savedMemory?.subView ?? 'overview',
+  );
   const [selectedLayerId, setSelectedLayerId] = useState<string>(
-    activeLayerId || project.layers[0]?.id || '',
+    () => savedMemory?.selectedLayerId || activeLayerId || project.layers[0]?.id || '',
   );
   const [selectedSectionId, setSelectedSectionId] = useState<string>(
-    project.sections[0]?.id || '',
+    () => savedMemory?.selectedSectionId || project.sections[0]?.id || '',
   );
   const [layerMenuOpen, setLayerMenuOpen] = useState<boolean>(false);
   const [sectionMenuOpen, setSectionMenuOpen] = useState<boolean>(false);
 
   const layerMenuRef = useRef<HTMLDivElement | null>(null);
   const sectionMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const persistVolumeMemory = useCallback(
+    (scrollTopVal: number) => {
+      setProjectViewMemory(project.id, 'volume', {
+        scrollTop: scrollTopVal,
+        subView,
+        selectedLayerId,
+        selectedSectionId,
+      });
+    },
+    [project.id, selectedLayerId, selectedSectionId, subView],
+  );
+
+  useLayoutEffect(() => {
+    const el = scrollWrapRef.current;
+    if (el && savedMemory && savedMemory.scrollTop > 0) {
+      el.scrollTop = savedMemory.scrollTop;
+    }
+    restoredScrollRef.current = true;
+  }, [savedMemory]);
+
+  useEffect(() => {
+    persistVolumeMemory(scrollTopRef.current);
+  }, [persistVolumeMemory]);
+
+  useEffect(() => {
+    return () => {
+      persistVolumeMemory(scrollTopRef.current);
+    };
+  }, [persistVolumeMemory]);
 
   useEffect(() => {
     setLayerMenuOpen(false);
@@ -221,7 +259,16 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
       </div>
 
       {/* Scrollable Sub-View Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto studio-scroll p-3 sm:p-5">
+      <div
+        ref={scrollWrapRef}
+        onScroll={(e) => {
+          if (!restoredScrollRef.current) return;
+          const top = e.currentTarget.scrollTop;
+          scrollTopRef.current = top;
+          persistVolumeMemory(top);
+        }}
+        className="flex-1 min-h-0 overflow-y-auto studio-scroll p-3 sm:p-5"
+      >
         <div className="max-w-6xl mx-auto space-y-5">
           {subView === 'overview' && (
             <>
@@ -721,7 +768,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                         <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                           Layers ({project.layers.length})
                         </div>
-                        <div className="max-h-[260px] overflow-y-auto studio-scroll space-y-0.5">
+                        <div className="max-h-[min(260px,48dvh)] overflow-y-auto studio-scroll space-y-0.5">
                           {project.layers.map((layer) => {
                             const isSelected = selectedLayer?.id === layer.id;
                             const ptsCount = layer.volumeEnvelope?.length ?? 0;
@@ -962,7 +1009,7 @@ export const VolumeMixerView: React.FC<VolumeMixerViewProps> = ({
                             <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                               Sections ({project.sections.length})
                             </div>
-                            <div className="max-h-[260px] overflow-y-auto studio-scroll space-y-0.5">
+                            <div className="max-h-[min(260px,48dvh)] overflow-y-auto studio-scroll space-y-0.5">
                               {project.sections.map((sec) => {
                                 const isSelected = selectedSection?.id === sec.id;
                                 const ptsCount = sec.volumeEnvelope?.length ?? 0;

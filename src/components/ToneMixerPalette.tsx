@@ -61,14 +61,14 @@ export const ToneMixerPalette: React.FC<ToneMixerPaletteProps> = ({
   return (
     <>
       <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-30 lg:hidden"
+        className="absolute inset-0 bg-black/50 backdrop-blur-[1px] z-30 lg:hidden"
         onClick={onClose}
         aria-hidden="true"
       />
 
       <aside
         aria-label="Node Palette"
-        className="fixed left-0 top-[97px] bottom-0 w-[84vw] max-w-[290px] lg:static lg:w-[260px] shrink-0 bg-[#131722] border-r border-white/[0.08] flex flex-col z-40 shadow-2xl lg:shadow-none"
+        className="absolute inset-y-0 left-0 w-[84vw] max-w-[290px] lg:static lg:w-[260px] shrink-0 bg-[#131722] border-r border-white/[0.08] flex flex-col z-40 shadow-2xl lg:shadow-none"
       >
         <div className="flex items-center justify-between px-3 py-2.5 border-b border-white/[0.08] shrink-0">
           <div className="flex items-center gap-2">

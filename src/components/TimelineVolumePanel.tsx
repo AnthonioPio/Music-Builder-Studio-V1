@@ -42,6 +42,14 @@ interface TimelineVolumePanelProps {
   onZoomHorizontal: (factor: number, anchorCanvasX?: number) => void;
   onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
   onUpdateSection: (id: string, patch: Partial<Section>) => void;
+  initialCollapsed?: boolean;
+  initialTab?: VolumeGraphTab;
+  initialTool?: VolumeGraphTool;
+  onVolumeViewStateChange?: (state: {
+    collapsed: boolean;
+    activeTab: VolumeGraphTab;
+    tool: VolumeGraphTool;
+  }) => void;
 }
 
 interface InternalPoint {
@@ -119,15 +127,23 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
   onZoomHorizontal,
   onUpdateLayer,
   onUpdateSection,
+  initialCollapsed = true,
+  initialTab = 'layers',
+  initialTool = 'add',
+  onVolumeViewStateChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const axisCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const toolMenuRef = useRef<HTMLDivElement | null>(null);
   const prevRulerBeatRef = useRef<number>(rulerBeat);
 
-  const [collapsed, setCollapsed] = useState<boolean>(true);
-  const [activeTab, setActiveTab] = useState<VolumeGraphTab>('layers');
-  const [tool, setTool] = useState<VolumeGraphTool>('add');
+  const [collapsed, setCollapsed] = useState<boolean>(initialCollapsed);
+  const [activeTab, setActiveTab] = useState<VolumeGraphTab>(initialTab);
+  const [tool, setTool] = useState<VolumeGraphTool>(initialTool);
+
+  useEffect(() => {
+    onVolumeViewStateChange?.({ collapsed, activeTab, tool });
+  }, [activeTab, collapsed, onVolumeViewStateChange, tool]);
   const [toolMenuOpen, setToolMenuOpen] = useState<boolean>(false);
   const [focusedSectionId, setFocusedSectionId] = useState<string>(
     () => sections[0]?.id ?? '',
@@ -1323,7 +1339,7 @@ export const TimelineVolumePanel: React.FC<TimelineVolumePanelProps> = ({
                   <div
                     role="listbox"
                     aria-label="Volume Graph Editing Tool"
-                    className="absolute left-0 bottom-full mb-1.5 w-[248px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-0.5"
+                    className="absolute left-0 bottom-full mb-1.5 w-[248px] max-w-[calc(100vw-24px)] max-h-[55dvh] overflow-y-auto studio-scroll rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-0.5"
                   >
                     <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
                       Volume Graph Tool

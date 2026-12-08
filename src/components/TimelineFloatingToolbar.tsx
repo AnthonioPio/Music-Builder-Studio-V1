@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { SelectSubMode, TimelineTool } from '../types/music';
+import type { IsolationRange, SelectSubMode, TimelineTool } from '../types/music';
 import {
   SvgAddSelection,
   SvgChevronDown,
@@ -8,6 +8,8 @@ import {
   SvgDeleteColumn,
   SvgDraw,
   SvgErase,
+  SvgInspector,
+  SvgIsolation,
   SvgMove,
   SvgPan,
   SvgPaste,
@@ -16,6 +18,7 @@ import {
   SvgSelectAll,
   SvgSelectColumns,
   SvgSubtractSelection,
+  SvgTimeScale,
   SvgUndo,
   SvgZoomIn,
   SvgZoomOut,
@@ -36,23 +39,30 @@ interface TimelineFloatingToolbarProps {
   onSelectOutsideIsolation: (mode?: SelectSubMode) => void;
   onClearSelection: () => void;
   rulerBeat: number;
+  totalBeats: number;
+  isolation: IsolationRange;
+  onUpdateIsolation: (patch: Partial<IsolationRange>) => void;
   isolationMinBeat: number;
   isolationMaxBeat: number;
   onOpenDeleteColumn: () => void;
+  onOpenTimeScale: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onCopy: () => void;
   onPaste: () => void;
   hasSelection: boolean;
   hasClipboard: boolean;
+  onTransposeOctave: (octaveDelta: -1 | 1) => void;
   onDeleteSelected: () => void;
   onUndo: () => void;
   onRedo: () => void;
   canUndo: boolean;
   canRedo: boolean;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
 }
 
-type ToolbarMenuId = 'edit' | 'select' | 'view';
+type ToolbarMenuId = 'edit' | 'select' | 'view' | 'isolation';
 
 interface FixedMenuPos {
   top: number;
@@ -96,20 +106,27 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
   onSelectOutsideIsolation,
   onClearSelection,
   rulerBeat,
+  totalBeats,
+  isolation,
+  onUpdateIsolation,
   isolationMinBeat,
   isolationMaxBeat,
   onOpenDeleteColumn,
+  onOpenTimeScale,
   onZoomIn,
   onZoomOut,
   onCopy,
   onPaste,
   hasSelection,
   hasClipboard,
+  onTransposeOctave,
   onDeleteSelected,
   onUndo,
   onRedo,
   canUndo,
   canRedo,
+  inspectorOpen,
+  onToggleInspector,
 }) => {
   const [openMenu, setOpenMenu] = useState<ToolbarMenuId | null>(null);
   const [menuPos, setMenuPos] = useState<FixedMenuPos | null>(null);
@@ -118,6 +135,7 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
   const editBtnRef = useRef<HTMLButtonElement | null>(null);
   const selectBtnRef = useRef<HTMLButtonElement | null>(null);
   const viewBtnRef = useRef<HTMLButtonElement | null>(null);
+  const isolationBtnRef = useRef<HTMLButtonElement | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -136,8 +154,10 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
         ? editBtnRef.current
         : menu === 'select'
           ? selectBtnRef.current
-          : viewBtnRef.current;
-    const prefWidth = menu === 'select' ? 276 : 224;
+          : menu === 'isolation'
+            ? isolationBtnRef.current
+            : viewBtnRef.current;
+    const prefWidth = menu === 'select' || menu === 'isolation' ? 284 : 228;
     setMenuPos(computeFixedMenuPosition(targetBtn, prefWidth));
   }, []);
 
@@ -153,6 +173,7 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
         editBtnRef.current?.contains(target) ||
         selectBtnRef.current?.contains(target) ||
         viewBtnRef.current?.contains(target) ||
+        isolationBtnRef.current?.contains(target) ||
         dropdownRef.current?.contains(target)
       ) {
         return;
@@ -350,15 +371,60 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
           <SvgPaste className="w-4 h-4" />
         </button>
 
+        <div className="w-px h-5 bg-white/[0.1] mx-0.5 shrink-0" aria-hidden="true" />
+
         <button
           type="button"
-          onClick={onOpenDeleteColumn}
-          title="Delete Selected Column (Delete Notes Only or Shift Succeeding Notes)"
-          aria-label="Delete Selected Column"
-          className="h-7 sm:h-8 px-2 rounded-lg flex items-center gap-1 text-rose-300 hover:text-rose-200 hover:bg-rose-500/15 shrink-0 cursor-pointer text-[11px] font-medium"
+          onClick={() => {
+            setOpenMenu(null);
+            onOpenTimeScale();
+          }}
+          title="Scale / BPM (Proportionally shrink or stretch project notes & BPM)"
+          aria-label="Scale / BPM"
+          className="h-7 sm:h-8 px-2 rounded-lg flex items-center gap-1 text-slate-200 hover:text-white hover:bg-white/[0.08] shrink-0 cursor-pointer text-xs font-medium"
         >
-          <SvgDeleteColumn className="w-3.5 h-3.5 shrink-0" />
-          <span className="hidden md:inline">Del Col</span>
+          <SvgTimeScale className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          <span className="hidden md:inline">Scale</span>
+        </button>
+
+        <button
+          ref={isolationBtnRef}
+          type="button"
+          aria-expanded={openMenu === 'isolation'}
+          aria-haspopup="menu"
+          onClick={() => toggleMenu('isolation')}
+          title="Point A – B Isolation Settings"
+          aria-label="Point A – B Isolation Settings"
+          className={`w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+            isolation.enabled
+              ? 'bg-sky-500/20 text-sky-300 border border-sky-400/40'
+              : openMenu === 'isolation'
+                ? 'bg-white/[0.1] text-white'
+                : 'text-slate-300 hover:text-white hover:bg-white/[0.08]'
+          }`}
+        >
+          <SvgIsolation className="w-4 h-4 shrink-0" />
+        </button>
+
+        <div className="w-px h-5 bg-white/[0.1] mx-0.5 shrink-0" aria-hidden="true" />
+
+        <button
+          type="button"
+          onClick={() => {
+            setOpenMenu(null);
+            onToggleInspector();
+          }}
+          aria-pressed={inspectorOpen}
+          title={inspectorOpen ? 'Close Inspector Sidebar' : 'Open Inspector Sidebar'}
+          aria-label={inspectorOpen ? 'Close Inspector Sidebar' : 'Open Inspector Sidebar'}
+          className={`h-7 sm:h-8 px-2 rounded-lg flex items-center gap-1 text-xs font-medium transition-colors shrink-0 cursor-pointer ${
+            inspectorOpen
+              ? 'bg-amber-500/20 text-amber-300 border border-amber-400/40'
+              : 'text-slate-200 hover:text-white hover:bg-white/[0.08]'
+          }`}
+        >
+          <SvgInspector className="w-4 h-4 text-amber-400 shrink-0" />
+          <span className="hidden sm:inline">Inspector</span>
         </button>
       </div>
 
@@ -440,6 +506,25 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
             </span>
             <span className="text-[10px] font-mono-tabular text-slate-400">E</span>
           </button>
+
+          <div className="pt-1 border-t border-white/[0.08]">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenDeleteColumn();
+              }}
+              title="Delete Selected Column (Delete Notes Only or Shift Succeeding Notes)"
+              className="w-full px-2.5 py-2 rounded-lg text-left text-xs text-rose-300 hover:bg-rose-500/15 flex items-center justify-between cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <SvgDeleteColumn className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>Delete Selected Column...</span>
+              </span>
+              <span className="text-[10px] font-mono-tabular text-rose-400/80">Col</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -663,6 +748,31 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
 
           {hasSelection && (
             <div className="pt-1 border-t border-white/[0.07] space-y-1">
+              <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+                Transpose Selected
+              </div>
+              <div className="grid grid-cols-2 gap-1 px-1">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => onTransposeOctave(-1)}
+                  title="Octave Down (Shift+ArrowDown)"
+                  className="h-8 px-2 rounded-lg bg-[#0B0E14] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono-tabular text-slate-200 flex items-center justify-between cursor-pointer"
+                >
+                  <span>-1 Oct</span>
+                  <span className="text-[10px] text-slate-400">↓</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => onTransposeOctave(1)}
+                  title="Octave Up (Shift+ArrowUp)"
+                  className="h-8 px-2 rounded-lg bg-[#0B0E14] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono-tabular text-slate-200 flex items-center justify-between cursor-pointer"
+                >
+                  <span>+1 Oct</span>
+                  <span className="text-[10px] text-slate-400">↑</span>
+                </button>
+              </div>
               <button
                 type="button"
                 role="menuitem"
@@ -762,6 +872,93 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
             </span>
             <span className="text-[10px] font-mono-tabular text-slate-400">-</span>
           </button>
+        </div>
+      )}
+
+      {/* Group 4 Popover: Point A – B Isolation */}
+      {openMenu === 'isolation' && menuPos && (
+        <div
+          ref={dropdownRef}
+          role="menu"
+          aria-label="Point A to Point B Isolation Settings"
+          style={{
+            position: 'fixed',
+            top: menuPos.top,
+            left: menuPos.left,
+            width: menuPos.width,
+            maxHeight: menuPos.maxHeight,
+          }}
+          className="overflow-y-auto studio-scroll rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-3 z-50 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <SvgIsolation className="w-4 h-4 text-sky-400 shrink-0" />
+              <span className="text-xs font-semibold text-slate-200">
+                Point A – B Isolation
+              </span>
+            </div>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isolation.enabled}
+                onChange={(e) => onUpdateIsolation({ enabled: e.target.checked })}
+                className="w-4 h-4 accent-sky-400 rounded cursor-pointer"
+              />
+              <span className="text-xs text-slate-300">Active</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 bg-[#0B0E14] rounded-xl p-2.5 border border-white/[0.07]">
+            <div className="space-y-1.5">
+              <label className="text-[11px] text-sky-300 block">Point A (Beat)</label>
+              <input
+                type="number"
+                min={0}
+                max={totalBeats}
+                step={0.03125}
+                value={Number(isolation.pointABeat.toFixed(5))}
+                onChange={(e) => {
+                  const v = parseFloat(e.target.value);
+                  if (!Number.isNaN(v) && v >= 0) {
+                    onUpdateIsolation({ pointABeat: v });
+                  }
+                }}
+                className="w-full h-8 px-2 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={() => onUpdateIsolation({ pointABeat: Number(rulerBeat.toFixed(5)) })}
+                className="w-full h-7 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-sky-300 border border-white/[0.06] cursor-pointer"
+              >
+                Set A to Ruler
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] text-sky-300 block">Point B (Beat)</label>
+              <input
+                type="number"
+                min={0.03125}
+                max={totalBeats}
+                step={0.03125}
+                value={Number(isolation.pointBBeat.toFixed(5))}
+                onChange={(e) => {
+                  const v = parseFloat(e.target.value);
+                  if (!Number.isNaN(v) && v > 0) {
+                    onUpdateIsolation({ pointBBeat: v });
+                  }
+                }}
+                className="w-full h-8 px-2 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100"
+              />
+              <button
+                type="button"
+                onClick={() => onUpdateIsolation({ pointBBeat: Number(rulerBeat.toFixed(5)) })}
+                className="w-full h-7 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-sky-300 border border-white/[0.06] cursor-pointer"
+              >
+                Set B to Ruler
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

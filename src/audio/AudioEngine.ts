@@ -22,6 +22,7 @@ import { buildEffectChain } from './effects';
 import type { EffectChainResult } from './effects/types';
 import { scheduleInstrumentNote } from './instruments';
 import { sampleEngine } from './samples/sampleEngine';
+import { encodeMp3FromAudioBuffer } from './mp3Encoder';
 import { encodeWavFromAudioBuffer } from './wavEncoder';
 
 export type { EffectChainResult };
@@ -1015,10 +1016,11 @@ export class StudioAudioEngine {
     this.scheduledUntilPlayableBeat = windowEnd;
   }
 
-  public async renderWav(
+  private async renderOfflineAudioBuffer(
     project: ProjectData,
     onProgress: (percent: number) => void,
-  ): Promise<Blob> {
+    renderCompletePercent = 85,
+  ): Promise<AudioBuffer> {
     this.isPausedForExport = true;
     this.stopPlayback();
     onProgress(10);
@@ -1134,19 +1136,39 @@ export class StudioAudioEngine {
 
       onProgress(60);
       const renderedBuffer = await offlineCtx.startRendering();
-      onProgress(85);
+      onProgress(renderCompletePercent);
 
       if (graphCleanup) graphCleanup();
       for (const { effect } of layerChains.values()) {
         effect.cleanup();
       }
 
-      const blob = encodeWavFromAudioBuffer(renderedBuffer);
-      onProgress(100);
-      return blob;
+      return renderedBuffer;
     } finally {
       this.isPausedForExport = false;
     }
+  }
+
+  public async renderWav(
+    project: ProjectData,
+    onProgress: (percent: number) => void,
+  ): Promise<Blob> {
+    const renderedBuffer = await this.renderOfflineAudioBuffer(project, onProgress, 85);
+    const blob = encodeWavFromAudioBuffer(renderedBuffer);
+    onProgress(100);
+    return blob;
+  }
+
+  public async renderMp3(
+    project: ProjectData,
+    onProgress: (percent: number) => void,
+  ): Promise<Blob> {
+    const renderedBuffer = await this.renderOfflineAudioBuffer(project, onProgress, 75);
+    const blob = await encodeMp3FromAudioBuffer(renderedBuffer, (encPct) => {
+      onProgress(Math.min(100, Math.round(75 + encPct * 0.25)));
+    });
+    onProgress(100);
+    return blob;
   }
 }
 

@@ -6,7 +6,6 @@ import {
   midiToNoteName,
 } from '../constants/audioCatalog';
 import type {
-  IsolationRange,
   Layer,
   NoteItem,
   Section,
@@ -14,7 +13,6 @@ import type {
 import {
   SvgClear,
   SvgClose,
-  SvgIsolation,
   SvgLock,
 } from './Icons';
 
@@ -26,14 +24,12 @@ interface TimelineInspectorProps {
     patch: Partial<NoteItem>,
     options?: { recordHistory?: boolean; coalesceKey?: string },
   ) => void;
+  onTransposeOctave: (octaveDelta: -1 | 1) => void;
   onDeleteSelectedNotes: () => void;
   layers: Layer[];
   sections: Section[];
   bars: number;
   beatsPerBar: number;
-  isolation: IsolationRange;
-  onUpdateIsolation: (patch: Partial<IsolationRange>) => void;
-  rulerBeat: number;
 }
 
 export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
@@ -41,14 +37,12 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
   onClose,
   selectedNotes,
   onUpdateSelectedNotes,
+  onTransposeOctave,
   onDeleteSelectedNotes,
   layers,
   sections,
   bars,
   beatsPerBar,
-  isolation,
-  onUpdateIsolation,
-  rulerBeat,
 }) => {
   if (!isOpen) return null;
 
@@ -64,19 +58,19 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
     <>
       {/* Mobile backdrop */}
       <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-30 lg:hidden"
+        className="absolute inset-0 bg-black/50 backdrop-blur-[1px] z-30 lg:hidden"
         onClick={onClose}
         aria-hidden="true"
       />
 
       <aside
         aria-label="Timeline Inspector"
-        className="fixed right-0 top-[97px] bottom-0 w-[88vw] max-w-[340px] lg:static lg:w-[320px] xl:w-[340px] shrink-0 bg-[#131722] border-l border-white/[0.08] flex flex-col z-40 shadow-2xl lg:shadow-none"
+        className="absolute inset-y-0 right-0 w-[88vw] max-w-[340px] lg:static lg:w-[320px] xl:w-[340px] shrink-0 bg-[#131722] border-l border-white/[0.08] flex flex-col z-40 shadow-2xl lg:shadow-none"
       >
         {/* Header */}
         <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.08] shrink-0">
           <h2 className="text-xs font-semibold text-slate-200 tracking-wide">
-            Note &amp; Isolation
+            Note Inspector
           </h2>
 
           <button
@@ -154,6 +148,32 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                       ))}
                     </select>
                   </label>
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-[11px] text-slate-400 block">Octave Transpose</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={allSelectedLocked}
+                      onClick={() => onTransposeOctave(-1)}
+                      title="Octave Down (Shift+ArrowDown)"
+                      className="h-9 px-2.5 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.08] text-xs font-mono-tabular font-medium text-slate-100 flex items-center justify-between transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                    >
+                      <span>-1 Oct</span>
+                      <span className="text-[10px] text-slate-400">-12 st</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={allSelectedLocked}
+                      onClick={() => onTransposeOctave(1)}
+                      title="Octave Up (Shift+ArrowUp)"
+                      className="h-9 px-2.5 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-white/[0.08] text-xs font-mono-tabular font-medium text-slate-100 flex items-center justify-between transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                    >
+                      <span>+1 Oct</span>
+                      <span className="text-[10px] text-slate-400">+12 st</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5">
@@ -252,81 +272,6 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                 Tap or select a note on the timeline grid in Select or Move mode to inspect and edit its pitch, timing, velocity, and layer assignment.
               </div>
             )}
-          </section>
-
-          {/* Point A to Point B Isolation */}
-          <section className="space-y-3 pt-3 border-t border-white/[0.08]">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <SvgIsolation className="w-4 h-4 text-sky-400" />
-                <h3 className="text-xs font-semibold text-slate-200">
-                  Point A – B Isolation
-                </h3>
-              </div>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isolation.enabled}
-                  onChange={(e) => onUpdateIsolation({ enabled: e.target.checked })}
-                  className="w-4 h-4 accent-sky-400 rounded cursor-pointer"
-                />
-                <span className="text-xs text-slate-300">Active</span>
-              </label>
-            </div>
-
-            <div className="bg-[#0B0E14] rounded-xl p-3 border border-white/[0.07] space-y-3">
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="space-y-1.5">
-                  <label className="text-[11px] text-sky-300 block">Point A (Beat)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={bars * beatsPerBar}
-                    step={0.03125}
-                    value={Number(isolation.pointABeat.toFixed(5))}
-                    onChange={(e) => {
-                      const v = parseFloat(e.target.value);
-                      if (!Number.isNaN(v) && v >= 0) {
-                        onUpdateIsolation({ pointABeat: v });
-                      }
-                    }}
-                    className="w-full h-9 px-2.5 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onUpdateIsolation({ pointABeat: Number(rulerBeat.toFixed(5)) })}
-                    className="w-full h-8 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-sky-300 border border-white/[0.06] cursor-pointer"
-                  >
-                    Set A to Ruler
-                  </button>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-[11px] text-sky-300 block">Point B (Beat)</label>
-                  <input
-                    type="number"
-                    min={0.03125}
-                    max={bars * beatsPerBar}
-                    step={0.03125}
-                    value={Number(isolation.pointBBeat.toFixed(5))}
-                    onChange={(e) => {
-                      const v = parseFloat(e.target.value);
-                      if (!Number.isNaN(v) && v > 0) {
-                        onUpdateIsolation({ pointBBeat: v });
-                      }
-                    }}
-                    className="w-full h-9 px-2.5 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs font-mono-tabular text-slate-100"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onUpdateIsolation({ pointBBeat: Number(rulerBeat.toFixed(5)) })}
-                    className="w-full h-8 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-sky-300 border border-white/[0.06] cursor-pointer"
-                  >
-                    Set B to Ruler
-                  </button>
-                </div>
-              </div>
-            </div>
           </section>
         </div>
       </aside>

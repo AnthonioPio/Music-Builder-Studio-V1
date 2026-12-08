@@ -15,6 +15,7 @@ import {
   songBeatToPlayableOffset,
 } from '../constants/audioCatalog';
 import type { Layer, ProjectData } from '../types/music';
+import { getProjectViewMemory, setProjectViewMemory } from '../utils/viewMemory';
 import { SvgChevronDown, SvgLock, SvgMute, SvgVolume } from './Icons';
 
 interface PianoViewProps {
@@ -111,29 +112,64 @@ export const PianoView: React.FC<PianoViewProps> = ({
   onTogglePlayStop,
   onUpdateLayer,
 }) => {
+  const savedMemory = useMemo(() => getProjectViewMemory(project.id).piano, [project.id]);
+
   const stageRef = useRef<HTMLDivElement | null>(null);
   const waterfallCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const keyboardCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [stageSize, setStageSize] = useState({ width: 960, height: 560 });
-  const [fallWindowSec, setFallWindowSec] = useState<number>(3);
-  const [rangePreset, setRangePreset] = useState<RangePreset>('auto');
-  const [layerFilterId, setLayerFilterId] = useState<string>('all');
-  const [showNoteLabels, setShowNoteLabels] = useState<boolean>(true);
-  const [showSections, setShowSections] = useState<boolean>(true);
+  const [fallWindowSec, setFallWindowSec] = useState<number>(
+    () => savedMemory?.fallWindowSec ?? 3,
+  );
+  const [rangePreset, setRangePreset] = useState<RangePreset>(
+    () => savedMemory?.rangePreset ?? 'auto',
+  );
+  const [layerFilterId, setLayerFilterId] = useState<string>(
+    () => savedMemory?.layerFilterId ?? 'all',
+  );
+  const [showNoteLabels, setShowNoteLabels] = useState<boolean>(
+    () => savedMemory?.showNoteLabels ?? true,
+  );
+  const [showSections, setShowSections] = useState<boolean>(
+    () => savedMemory?.showSections ?? true,
+  );
   const [muteMenuOpen, setMuteMenuOpen] = useState<boolean>(false);
+  const [sectionsMenuOpen, setSectionsMenuOpen] = useState<boolean>(false);
   const [manualPressedMidis, setManualPressedMidis] = useState<Set<number>>(() => new Set());
   const muteMenuRef = useRef<HTMLDivElement | null>(null);
+  const sectionsMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!muteMenuOpen) return;
+    setProjectViewMemory(project.id, 'piano', {
+      fallWindowSec,
+      rangePreset,
+      layerFilterId,
+      showNoteLabels,
+      showSections,
+    });
+  }, [fallWindowSec, layerFilterId, project.id, rangePreset, showNoteLabels, showSections]);
+
+  useEffect(() => {
+    if (!muteMenuOpen && !sectionsMenuOpen) return;
     const handlePointerDown = (e: PointerEvent) => {
-      if (muteMenuRef.current && !muteMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (muteMenuOpen && muteMenuRef.current && !muteMenuRef.current.contains(target)) {
         setMuteMenuOpen(false);
+      }
+      if (
+        sectionsMenuOpen &&
+        sectionsMenuRef.current &&
+        !sectionsMenuRef.current.contains(target)
+      ) {
+        setSectionsMenuOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMuteMenuOpen(false);
+      if (e.key === 'Escape') {
+        setMuteMenuOpen(false);
+        setSectionsMenuOpen(false);
+      }
     };
     window.addEventListener('pointerdown', handlePointerDown);
     window.addEventListener('keydown', handleKeyDown);
@@ -141,7 +177,7 @@ export const PianoView: React.FC<PianoViewProps> = ({
       window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [muteMenuOpen]);
+  }, [muteMenuOpen, sectionsMenuOpen]);
 
   const activeLayerFilterValid =
     layerFilterId === 'all' || project.layers.some((l) => l.id === layerFilterId);
@@ -292,8 +328,8 @@ export const PianoView: React.FC<PianoViewProps> = ({
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
         setStageSize({
-          width: Math.max(320, width),
-          height: Math.max(240, height),
+          width: Math.max(300, width),
+          height: Math.max(140, height),
         });
       }
     });
@@ -323,8 +359,8 @@ export const PianoView: React.FC<PianoViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onTogglePlayStop]);
 
-  const keyboardHeight = Math.max(126, Math.min(188, Math.round(stageSize.height * 0.28)));
-  const waterfallHeight = Math.max(140, stageSize.height - keyboardHeight);
+  const keyboardHeight = Math.max(76, Math.min(188, Math.round(stageSize.height * 0.3)));
+  const waterfallHeight = Math.max(64, stageSize.height - keyboardHeight);
 
   const keyGeometry = useMemo(
     () => buildPianoKeyGeometry(minMidi, maxMidi, stageSize.width),
@@ -337,50 +373,36 @@ export const PianoView: React.FC<PianoViewProps> = ({
     [activeSongBeat, segments],
   );
 
-  const visibleFallingSections = useMemo(() => {
-    const secPerBeat = 60 / project.bpm;
-    const windowBeats = fallWindowSec / secPerBeat;
-    const seen = new Map<
-      string,
-      {
-        sectionId: string;
-        name: string;
-        color: string;
-        enabled: boolean;
-        barFrom: number;
-        barTo: number;
-        isActive: boolean;
-      }
-    >();
+  const dropdownSections = useMemo(() => {
+    const out: Array<{
+      sectionId: string;
+      name: string;
+      color: string;
+      enabled: boolean;
+      barFrom: number;
+      barTo: number;
+      isActive: boolean;
+    }> = [];
 
-    for (const psec of playableSections) {
-      if (
-        psec.playableEnd < currentPlayableOffset - 0.0001 ||
-        psec.playableStart > currentPlayableOffset + windowBeats + 0.0001
-      ) {
-        continue;
-      }
-      const isNow =
-        currentPlayableOffset >= psec.playableStart - 0.0001 &&
-        currentPlayableOffset < psec.playableEnd - 0.0001;
-      const existing = seen.get(psec.sectionId);
-      if (!existing) {
-        seen.set(psec.sectionId, {
-          sectionId: psec.sectionId,
-          name: psec.name,
-          color: psec.color,
-          enabled: psec.enabled,
-          barFrom: psec.barFrom,
-          barTo: psec.barTo,
-          isActive: isNow,
-        });
-      } else if (isNow) {
-        existing.isActive = true;
-      }
+    for (const sec of project.sections) {
+      if (sec.skip || sec.hidden) continue;
+      const secStart = (sec.barFrom - 1) * project.beatsPerBar;
+      const secEnd = sec.barTo * project.beatsPerBar;
+      const isActive =
+        activeSongBeat >= secStart - 0.0001 && activeSongBeat < secEnd - 0.0001;
+      out.push({
+        sectionId: sec.id,
+        name: sec.name,
+        color: normalizeHexColor(sec.color, '#38BDF8'),
+        enabled: sec.enabled !== false,
+        barFrom: sec.barFrom,
+        barTo: sec.barTo,
+        isActive,
+      });
     }
 
-    return Array.from(seen.values());
-  }, [currentPlayableOffset, fallWindowSec, playableSections, project.bpm]);
+    return out;
+  }, [activeSongBeat, project.beatsPerBar, project.sections]);
 
   // Active notes hitting the keyboard right now (plus their layer color)
   const hittingKeysMap = useMemo(() => {
@@ -817,8 +839,8 @@ export const PianoView: React.FC<PianoViewProps> = ({
   return (
     <main className="flex-1 min-h-0 flex flex-col bg-[#090C12] select-none overflow-hidden">
       {/* Compact Piano View Controls */}
-      <div className="shrink-0 bg-[#131722] border-b border-white/[0.08] px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="shrink-0 bg-[#131722] border-b border-white/[0.08] px-2.5 sm:px-4 py-1.5 sm:py-2 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <div className="flex items-center gap-1.5 bg-[#0B0E14] border border-white/[0.08] rounded-lg px-2.5 h-8">
             <span className="text-[11px] font-medium text-slate-400">Pos</span>
             <span className="text-xs font-mono-tabular font-semibold text-amber-300">
@@ -891,45 +913,111 @@ export const PianoView: React.FC<PianoViewProps> = ({
             Labels
           </button>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setShowSections((v) => !v)}
-              aria-pressed={showSections}
-              className={`h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
-                showSections
-                  ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-                  : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
-              }`}
-            >
-              Sections
-            </button>
+          <div ref={sectionsMenuRef} className="relative">
+            {(() => {
+              const activeSec = dropdownSections.find((s) => s.isActive);
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setSectionsMenuOpen((v) => !v)}
+                    aria-expanded={sectionsMenuOpen}
+                    aria-haspopup="menu"
+                    className={`h-8 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      sectionsMenuOpen
+                        ? 'bg-sky-500/15 border-sky-500/40 text-sky-200'
+                        : 'bg-[#0B0E14] border-white/[0.08] text-slate-200 hover:text-white hover:border-white/20'
+                    }`}
+                  >
+                    {activeSec && (
+                      <span
+                        className="w-2 h-2 rounded-sm shrink-0"
+                        style={{ backgroundColor: activeSec.color }}
+                      />
+                    )}
+                    <span>{activeSec ? activeSec.name : 'Sections'}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-mono-tabular text-slate-300">
+                      {dropdownSections.length}
+                    </span>
+                    <SvgChevronDown
+                      className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                        sectionsMenuOpen ? 'rotate-180 text-sky-300' : ''
+                      }`}
+                    />
+                  </button>
 
-            {showSections &&
-              visibleFallingSections.map((sec) => (
-                <button
-                  key={sec.sectionId}
-                  type="button"
-                  onClick={() =>
-                    onSetRulerBeat(Math.max(0, (sec.barFrom - 1) * project.beatsPerBar))
-                  }
-                  title={`Jump to ${sec.name} (Bar ${sec.barFrom}–${sec.barTo})`}
-                  className={`h-8 px-2.5 rounded-lg border text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                    sec.isActive
-                      ? 'bg-[#1A202E] border-white/25 text-slate-100 font-semibold'
-                      : 'bg-[#0B0E14] border-white/[0.08] text-slate-300 hover:text-white'
-                  } ${!sec.enabled ? 'opacity-65' : ''}`}
-                >
-                  <span
-                    className="w-2.5 h-2.5 rounded-sm shrink-0"
-                    style={{ backgroundColor: sec.color }}
-                  />
-                  <span className="max-w-[110px] truncate">{sec.name}</span>
-                  <span className="text-[10px] font-mono-tabular text-slate-400">
-                    B{sec.barFrom}–{sec.barTo}
-                  </span>
-                </button>
-              ))}
+                  {sectionsMenuOpen && (
+                    <div
+                      role="menu"
+                      aria-label="Jump to Section"
+                      className="absolute left-0 top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl z-40 overflow-hidden"
+                    >
+                      <div className="px-3 py-2 border-b border-white/[0.08] bg-[#0E121B] flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-200">
+                          Jump to Section
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowSections((v) => !v)}
+                            aria-pressed={showSections}
+                            title="Toggle section tint bands on waterfall"
+                            className={`px-1.5 py-0.5 rounded border text-[10px] font-medium transition-colors cursor-pointer ${
+                              showSections
+                                ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
+                                : 'bg-[#131722] border-white/[0.1] text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            Bands {showSections ? 'On' : 'Off'}
+                          </button>
+                          <span className="text-[10px] font-mono-tabular text-slate-400">
+                            {dropdownSections.length} visible
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="max-h-[min(260px,50dvh)] overflow-y-auto studio-scroll p-1.5 space-y-1">
+                        {dropdownSections.length === 0 ? (
+                          <div className="px-2.5 py-3 text-xs text-slate-400 text-center">
+                            No visible sections
+                          </div>
+                        ) : (
+                          dropdownSections.map((sec) => (
+                            <button
+                              key={sec.sectionId}
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                onSetRulerBeat(
+                                  Math.max(0, (sec.barFrom - 1) * project.beatsPerBar),
+                                );
+                                setSectionsMenuOpen(false);
+                              }}
+                              className={`w-full px-2.5 py-2 rounded-lg border text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                sec.isActive
+                                  ? 'bg-[#1A202E] border-sky-400/45 text-slate-100 font-semibold'
+                                  : 'bg-[#0B0E14] hover:bg-[#1A202E] border-white/[0.07] text-slate-200'
+                              } ${!sec.enabled ? 'opacity-65' : ''}`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2.5 h-2.5 rounded-sm shrink-0"
+                                  style={{ backgroundColor: sec.color }}
+                                />
+                                <span className="truncate">{sec.name}</span>
+                              </div>
+                              <span className="text-[10px] font-mono-tabular text-slate-400 shrink-0">
+                                B{sec.barFrom}–{sec.barTo}
+                              </span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           {skippedSectionCount > 0 && (
@@ -983,7 +1071,7 @@ export const PianoView: React.FC<PianoViewProps> = ({
                     <div
                       role="menu"
                       aria-label="Layer mute controls"
-                      className="absolute right-0 top-full mt-1.5 w-72 rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl z-40 overflow-hidden"
+                      className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl z-40 overflow-hidden"
                     >
                       <div className="px-3 py-2 border-b border-white/[0.08] bg-[#0E121B] flex items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold text-slate-200">
@@ -1007,7 +1095,7 @@ export const PianoView: React.FC<PianoViewProps> = ({
                         )}
                       </div>
 
-                      <div className="max-h-[260px] overflow-y-auto studio-scroll p-1.5 space-y-1">
+                      <div className="max-h-[min(260px,50dvh)] overflow-y-auto studio-scroll p-1.5 space-y-1">
                         {project.layers.map((layer) => {
                           const isMuted = Boolean(layer.muted);
                           const isLocked = Boolean(layer.locked);

@@ -4,12 +4,16 @@ import {
   MIN_MIDI,
   TOTAL_ROWS,
   darkenHexColor,
+  isBeatInDisabledSection,
   isBeatInLockedSection,
+  isBeatInSkippedSection,
   isBlackKey,
   isNoteHidden,
   isNoteLocked,
   isNoteSelectable,
+  midiToEnharmonicNoteName,
   midiToNoteName,
+  normalizeHexColor,
 } from '../constants/audioCatalog';
 import type {
   IsolationRange,
@@ -20,27 +24,29 @@ import type {
   TimelineTool,
 } from '../types/music';
 import { makeId } from '../utils/projectStorage';
+import { getProjectViewMemory, setProjectViewMemory } from '../utils/viewMemory';
 import {
   SvgChevronDown,
   SvgClose,
   SvgDeleteColumn,
   SvgEye,
   SvgEyeOff,
-  SvgFollowPlayhead,
-  SvgInspector,
-  SvgIsolation,
   SvgLock,
   SvgMute,
-  SvgTimeScale,
   SvgUnlock,
   SvgVolume,
 } from './Icons';
 import { TimelineFloatingToolbar } from './TimelineFloatingToolbar';
 import { TimelineInspector } from './TimelineInspector';
 import { TimelineTimeScaleModal } from './TimelineTimeScaleModal';
-import { TimelineVolumePanel } from './TimelineVolumePanel';
+import {
+  TimelineVolumePanel,
+  type VolumeGraphTab,
+  type VolumeGraphTool,
+} from './TimelineVolumePanel';
 
 interface TimelineViewProps {
+  projectId: string;
   bars: number;
   bpm: number;
   beatsPerBar: number;
@@ -78,12 +84,14 @@ interface TimelineViewProps {
       snapStep?: number | null;
     },
   ) => void;
+  followPlayhead: boolean;
+  onToggleFollowPlayhead: () => void;
 }
 
 const RULER_HEIGHT = 48;
 const ROW_HEIGHT = 22;
-const LABEL_WIDTH_DESKTOP = 74;
-const LABEL_WIDTH_MOBILE = 58;
+const LABEL_WIDTH_DESKTOP = 96;
+const LABEL_WIDTH_MOBILE = 76;
 const MIN_BEAT_STEP = 0.03125;
 const MUTED_LAYER_COLOR = '#4B5563';
 const SNAP_STEPS: Array<{ value: number; label: string }> = [
@@ -95,7 +103,17 @@ const SNAP_STEPS: Array<{ value: number; label: string }> = [
   { value: 0.03125, label: '1/32' },
 ];
 
+function getContrastTextColor(hex: string): string {
+  const clean = normalizeHexColor(hex).slice(1);
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return luminance > 145 ? '#0B0E14' : '#F8FAFC';
+}
+
 export const TimelineView: React.FC<TimelineViewProps> = ({
+  projectId,
   bars,
   bpm,
   beatsPerBar,
@@ -123,7 +141,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   onAuditionNote,
   onTogglePlayStop,
   onTimeScaleProject,
+  followPlayhead,
+  onToggleFollowPlayhead,
 }) => {
+  const savedMemory = useMemo(() => getProjectViewMemory(projectId).timeline, [projectId]);
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const noteViewportRef = useRef<HTMLDivElement | null>(null);
   const rulerCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -133,20 +155,29 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
   const [viewportSize, setViewportSize] = useState({ width: 900, height: 600 });
   const [noteViewportHeight, setNoteViewportHeight] = useState<number>(400);
-  const [beatWidth, setBeatWidth] = useState<number>(48);
-  const [scrollX, setScrollX] = useState<number>(() => Math.max(0, rulerBeat * 48 - 120));
-  // Start centered around C4 (MIDI 60)
-  const [scrollY, setScrollY] = useState<number>(() => Math.max(0, (MAX_MIDI - 72) * ROW_HEIGHT));
-  const [snapStep, setSnapStep] = useState<number>(0.25);
-  const [followPlayhead, setFollowPlayhead] = useState<boolean>(true);
+  const [beatWidth, setBeatWidth] = useState<number>(() => savedMemory?.beatWidth ?? 48);
+  const [scrollX, setScrollX] = useState<number>(() =>
+    savedMemory ? savedMemory.scrollX : Math.max(0, rulerBeat * 48 - 120),
+  );
+  // Start centered around C4 (MIDI 60) when no saved position exists
+  const [scrollY, setScrollY] = useState<number>(() =>
+    savedMemory ? savedMemory.scrollY : Math.max(0, (MAX_MIDI - 72) * ROW_HEIGHT),
+  );
+  const [snapStep, setSnapStep] = useState<number>(() => savedMemory?.snapStep ?? 0.25);
 
-  const [activeTool, setActiveTool] = useState<TimelineTool>('draw');
-  const [selectSubMode, setSelectSubMode] = useState<SelectSubMode>('replace');
-  const [columnSelectMode, setColumnSelectMode] = useState<boolean>(false);
+  const [activeTool, setActiveTool] = useState<TimelineTool>(
+    () => savedMemory?.activeTool ?? 'pan',
+  );
+  const [selectSubMode, setSelectSubMode] = useState<SelectSubMode>(
+    () => savedMemory?.selectSubMode ?? 'replace',
+  );
+  const [columnSelectMode, setColumnSelectMode] = useState<boolean>(
+    () => savedMemory?.columnSelectMode ?? false,
+  );
   const [selectedColRange, setSelectedColRange] = useState<{
     startBeat: number;
     endBeat: number;
-  } | null>(null);
+  } | null>(() => savedMemory?.selectedColRange ?? null);
   const [colMarquee, setColMarquee] = useState<{
     startBeat: number;
     endBeat: number;
@@ -154,8 +185,21 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const [clipboard, setClipboard] = useState<NoteItem[]>([]);
 
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+    savedMemory
+      ? savedMemory.inspectorOpen
+      : typeof window !== 'undefined'
+        ? window.innerWidth >= 1024
+        : true,
   );
+  const [volumeViewState, setVolumeViewState] = useState<{
+    collapsed: boolean;
+    activeTab: VolumeGraphTab;
+    tool: VolumeGraphTool;
+  }>(() => ({
+    collapsed: savedMemory?.volumeCollapsed ?? true,
+    activeTab: savedMemory?.volumeTab ?? 'layers',
+    tool: savedMemory?.volumeTool ?? 'add',
+  }));
   const [layerMenuOpen, setLayerMenuOpen] = useState<boolean>(false);
   const [timeScaleModalOpen, setTimeScaleModalOpen] = useState<boolean>(false);
   const [deleteColOpen, setDeleteColOpen] = useState<boolean>(false);
@@ -178,13 +222,46 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const labelWidth = isMobile ? LABEL_WIDTH_MOBILE : LABEL_WIDTH_DESKTOP;
 
   const totalBeats = Math.max(1, bars * beatsPerBar);
-  const contentWidth = Math.max(viewportSize.width - labelWidth, totalBeats * beatWidth);
+  const gridViewportWidth = Math.max(100, viewportSize.width - labelWidth);
+  const contentWidth = Math.max(gridViewportWidth, totalBeats * beatWidth + gridViewportWidth);
   const contentHeight = TOTAL_ROWS * ROW_HEIGHT;
 
-  const maxScrollX = Math.max(0, contentWidth - Math.max(100, viewportSize.width - labelWidth));
+  const maxScrollX = Math.max(0, contentWidth - gridViewportWidth);
   const maxScrollY = Math.max(0, contentHeight - Math.max(100, noteViewportHeight));
 
   const layerMap = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
+
+  // Persist view position, zoom, tools & volume panel state per project across view switches
+  useEffect(() => {
+    setProjectViewMemory(projectId, 'timeline', {
+      beatWidth,
+      scrollX,
+      scrollY,
+      snapStep,
+      followPlayhead,
+      activeTool,
+      selectSubMode,
+      columnSelectMode,
+      inspectorOpen,
+      selectedColRange,
+      volumeCollapsed: volumeViewState.collapsed,
+      volumeTab: volumeViewState.activeTab,
+      volumeTool: volumeViewState.tool,
+    });
+  }, [
+    activeTool,
+    beatWidth,
+    columnSelectMode,
+    followPlayhead,
+    inspectorOpen,
+    projectId,
+    scrollX,
+    scrollY,
+    selectSubMode,
+    selectedColRange,
+    snapStep,
+    volumeViewState,
+  ]);
 
   useEffect(() => {
     if (!layerMenuOpen) return;
@@ -273,6 +350,26 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
     return { overlappingNoteIds: overlaps, sortedRenderNotes: renderOrder };
   }, [notes, layers, layerMap, sections, beatsPerBar, selectedIds, activeLayerId]);
+
+  const playingKeyColors = useMemo(() => {
+    const active = new Map<number, string>();
+    if (!isPlaying) return active;
+    if (isBeatInSkippedSection(playheadBeat, sections, beatsPerBar)) return active;
+
+    for (const note of sortedRenderNotes) {
+      const layer = layerMap.get(note.layerId);
+      if (!layer || layer.muted || layer.hidden) continue;
+      if (isBeatInDisabledSection(note.startBeat, sections, beatsPerBar)) continue;
+      if (isBeatInSkippedSection(note.startBeat, sections, beatsPerBar)) continue;
+      if (
+        note.startBeat <= playheadBeat + 0.004 &&
+        note.startBeat + note.duration > playheadBeat
+      ) {
+        active.set(note.midi, normalizeHexColor(layer.color));
+      }
+    }
+    return active;
+  }, [isPlaying, playheadBeat, sortedRenderNotes, layerMap, sections, beatsPerBar]);
 
   const getNoteVisualRect = useCallback(
     (note: NoteItem) => {
@@ -727,6 +824,45 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     [beatsPerBar, layerMap, onChangeNotes, sections, selectedIds],
   );
 
+  const handleTransposeOctave = useCallback(
+    (octaveDelta: -1 | 1) => {
+      if (selectedIds.size === 0) return;
+      const semitones = octaveDelta * 12;
+      let anyChanged = false;
+      let auditionedMidi: number | null = null;
+      let auditionLayerId: string | undefined;
+
+      for (const n of notes) {
+        if (!selectedIds.has(n.id)) continue;
+        if (isNoteLocked(n, layerMap, sections, beatsPerBar)) continue;
+        const nextMidi = Math.max(MIN_MIDI, Math.min(MAX_MIDI, n.midi + semitones));
+        if (nextMidi !== n.midi) {
+          anyChanged = true;
+          if (auditionedMidi === null) {
+            auditionedMidi = nextMidi;
+            auditionLayerId = n.layerId;
+          }
+        }
+      }
+
+      if (!anyChanged) return;
+
+      onChangeNotes((prev) =>
+        prev.map((n) => {
+          if (!selectedIds.has(n.id)) return n;
+          if (isNoteLocked(n, layerMap, sections, beatsPerBar)) return n;
+          const nextMidi = Math.max(MIN_MIDI, Math.min(MAX_MIDI, n.midi + semitones));
+          return nextMidi === n.midi ? n : { ...n, midi: nextMidi };
+        }),
+      );
+
+      if (auditionedMidi !== null) {
+        onAuditionNote(auditionedMidi, auditionLayerId);
+      }
+    },
+    [beatsPerBar, layerMap, notes, onAuditionNote, onChangeNotes, sections, selectedIds],
+  );
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -786,13 +922,26 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         return;
       }
 
+      if (!mod && !e.altKey && e.shiftKey && selectedIds.size > 0) {
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          handleTransposeOctave(1);
+          return;
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          handleTransposeOctave(-1);
+          return;
+        }
+      }
+
       if (!mod && !e.altKey) {
         if (key === 'd') setActiveTool('draw');
         else if (key === 'm') setActiveTool('move');
         else if (key === 'e') setActiveTool('erase');
         else if (key === 's') setActiveTool('select');
         else if (key === 'h') setActiveTool('pan');
-        else if (key === 'f') setFollowPlayhead((v) => !v);
+        else if (key === 'f') onToggleFollowPlayhead();
         else if (key === '=' || key === '+') handleZoom(1.25);
         else if (key === '-') handleZoom(0.8);
       }
@@ -805,8 +954,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     handleDeleteSelected,
     handlePaste,
     handleSelectAll,
+    handleTransposeOctave,
     handleZoom,
     onRedo,
+    onToggleFollowPlayhead,
     onTogglePlayStop,
     onUndo,
     selectedIds.size,
@@ -1006,7 +1157,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     viewportSize.width,
   ]);
 
-  // Draw Frozen Left Note Labels (7 Octaves)
+  // Draw Frozen Left Piano Keys (7 Octaves, White & Black Keys + Sharp/Flat Labels)
   useEffect(() => {
     const canvas = keysCanvasRef.current;
     if (!canvas) return;
@@ -1020,51 +1171,157 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, labelWidth, height);
 
+    const blackKeyW = labelWidth;
+    const halfH = ROW_HEIGHT / 2;
     const startRow = Math.max(0, Math.floor(scrollY / ROW_HEIGHT));
     const endRow = Math.min(TOTAL_ROWS - 1, Math.ceil((scrollY + height) / ROW_HEIGHT));
+    const whiteLoopStart = Math.max(0, startRow - 1);
+    const whiteLoopEnd = Math.min(TOTAL_ROWS - 1, endRow + 1);
 
-    for (let r = startRow; r <= endRow; r++) {
+    // Pass 1: Draw each white key as ONE seamless continuous piano key (no internal seams)
+    for (let r = whiteLoopStart; r <= whiteLoopEnd; r++) {
       const midi = MAX_MIDI - r;
+      if (isBlackKey(midi)) continue;
+
       const y = r * ROW_HEIGHT - scrollY;
-      const black = isBlackKey(midi);
+      const pc = ((midi % 12) + 12) % 12;
+      const playedColor = playingKeyColors.get(midi);
       const isHovered = hoverCell.midi === midi;
-      const isC = midi % 12 === 0;
+      const isC = pc === 0;
 
-      ctx.fillStyle = isHovered
-        ? '#F59E0B'
-        : black
-          ? '#151A26'
-          : '#232B3D';
-      ctx.fillRect(0, y, labelWidth, ROW_HEIGHT);
+      const hasUpperBlack = pc !== 4 && pc !== 11; // E & B meet F & C directly
+      const hasLowerBlack = pc !== 0 && pc !== 5; // C & F meet B & E directly
+      const keyTopY = hasUpperBlack ? y - halfH : y;
+      const keyBottomY = hasLowerBlack ? y + ROW_HEIGHT + halfH : y + ROW_HEIGHT;
+      const keyHeight = keyBottomY - keyTopY;
 
-      if (black && !isHovered) {
-        ctx.fillStyle = '#0B0E14';
-        ctx.fillRect(0, y + 2, labelWidth * 0.62, ROW_HEIGHT - 4);
+      if (playedColor) {
+        ctx.fillStyle = playedColor;
+      } else if (isHovered) {
+        ctx.fillStyle = '#F59E0B';
+      } else {
+        const grad = ctx.createLinearGradient(0, keyTopY, labelWidth, keyTopY);
+        grad.addColorStop(0, isC ? '#FFFBEB' : '#F8FAFC');
+        grad.addColorStop(0.76, isC ? '#FEF3C7' : '#EDF2F7');
+        grad.addColorStop(1, isC ? '#FDE68A' : '#DCE3EE');
+        ctx.fillStyle = grad;
+      }
+      ctx.fillRect(0, keyTopY, labelWidth, keyHeight);
+
+      if (playedColor) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.fillRect(0, keyTopY, labelWidth, 1.5);
+      } else if (isC && !isHovered) {
+        // Subtle C octave marker on left edge (full seamless height of the C key)
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(0, keyTopY + 0.5, 3, keyHeight - 1);
       }
 
-      // Row divider
-      ctx.strokeStyle = isC ? 'rgba(245, 158, 11, 0.3)' : 'rgba(255,255,255,0.06)';
+      // Single crisp key gap line separating this white key from the white key below
+      ctx.strokeStyle = playedColor ? 'rgba(11, 14, 20, 0.45)' : hasLowerBlack ? '#94A3B8' : '#64748B';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(0, y + ROW_HEIGHT - 0.5);
-      ctx.lineTo(labelWidth, y + ROW_HEIGHT - 0.5);
+      ctx.moveTo(0, keyBottomY - 0.5);
+      ctx.lineTo(labelWidth, keyBottomY - 0.5);
       ctx.stroke();
 
-      // Label text
+      // White key label aligned cleanly with its grid row center
       const name = midiToNoteName(midi);
-      ctx.fillStyle = isHovered ? '#0B0E14' : isC ? '#FBBF24' : black ? '#94A3B8' : '#E2E8F0';
-      ctx.font = `${isC || isHovered ? '700' : '500'} 10px "JetBrains Mono", monospace`;
+      ctx.fillStyle = playedColor
+        ? getContrastTextColor(playedColor)
+        : isHovered
+          ? '#0B0E14'
+          : isC
+            ? '#92400E'
+            : '#0F172A';
+      ctx.font = `${playedColor || isC || isHovered ? '700' : '600'} ${isMobile ? 9 : 10}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
-      ctx.fillText(name, labelWidth - 6, y + ROW_HEIGHT / 2);
+      ctx.fillText(name, labelWidth - 6, y + ROW_HEIGHT / 2 + 0.5);
     }
 
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    // Pass 2: Draw raised black piano keys spanning the full key length
+    for (let r = startRow; r <= endRow; r++) {
+      const midi = MAX_MIDI - r;
+      if (!isBlackKey(midi)) continue;
+
+      const y = r * ROW_HEIGHT - scrollY;
+      const playedColor = playingKeyColors.get(midi);
+      const isHovered = hoverCell.midi === midi;
+      const keyTop = y + 1.5;
+      const keyH = ROW_HEIGHT - 3;
+
+      // Drop shadow cast onto adjacent white keys
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.42)';
+      ctx.fillRect(0, keyTop + 1.5, blackKeyW, keyH);
+
+      // Black keycap body
+      if (playedColor) {
+        ctx.fillStyle = playedColor;
+        ctx.fillRect(0, keyTop, blackKeyW, keyH);
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, keyTop + 0.5);
+        ctx.lineTo(blackKeyW - 0.5, keyTop + 0.5);
+        ctx.lineTo(blackKeyW - 0.5, keyTop + keyH - 0.5);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#020408';
+        ctx.beginPath();
+        ctx.moveTo(0, keyTop + keyH - 0.5);
+        ctx.lineTo(blackKeyW, keyTop + keyH - 0.5);
+        ctx.stroke();
+      } else if (isHovered) {
+        ctx.fillStyle = '#F59E0B';
+        ctx.fillRect(0, keyTop, blackKeyW, keyH);
+      } else {
+        const bGrad = ctx.createLinearGradient(0, keyTop, blackKeyW, keyTop);
+        bGrad.addColorStop(0, '#090C12');
+        bGrad.addColorStop(0.82, '#1A202E');
+        bGrad.addColorStop(1, '#2D374B');
+        ctx.fillStyle = bGrad;
+        ctx.fillRect(0, keyTop, blackKeyW, keyH);
+
+        // Top bevel highlight
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, keyTop + 0.5);
+        ctx.lineTo(blackKeyW - 0.5, keyTop + 0.5);
+        ctx.lineTo(blackKeyW - 0.5, keyTop + keyH - 0.5);
+        ctx.stroke();
+
+        // Bottom dark edge
+        ctx.strokeStyle = '#020408';
+        ctx.beginPath();
+        ctx.moveTo(0, keyTop + keyH - 0.5);
+        ctx.lineTo(blackKeyW, keyTop + keyH - 0.5);
+        ctx.stroke();
+      }
+
+      // Sharp + Flat enharmonic label inside black key (e.g. C#4/Db4)
+      const label = midiToEnharmonicNoteName(midi);
+      ctx.fillStyle = playedColor
+        ? getContrastTextColor(playedColor)
+        : isHovered
+          ? '#0B0E14'
+          : '#F8FAFC';
+      ctx.font = `${playedColor || isHovered ? '700' : '600'} ${isMobile ? 9 : 10}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, blackKeyW - 6, y + ROW_HEIGHT / 2 + 0.5);
+    }
+
+    // Crisp right divider separating piano keys from grid
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(labelWidth - 0.5, 0);
     ctx.lineTo(labelWidth - 0.5, height);
     ctx.stroke();
-  }, [hoverCell.midi, labelWidth, noteViewportHeight, scrollY]);
+  }, [hoverCell.midi, isMobile, labelWidth, noteViewportHeight, playingKeyColors, scrollY]);
 
   // Draw Main Note Graph Canvas
   useEffect(() => {
@@ -1540,7 +1797,16 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     gridW: Math.max(100, viewportSize.width - labelWidth),
   };
 
-  // Seamlessly follow the playhead ruler during playback using smooth continuous damping
+  // Align playhead ruler immediately to the right edge of the keys when playback starts
+  useEffect(() => {
+    if (!isPlaying || !followPlayhead) return;
+    const { playheadBeat: beat, beatWidth: bw, maxScrollX: maxX } = followRefs.current;
+    const targetX = Math.max(0, Math.min(maxX, beat * bw - 1));
+    followRefs.current.scrollX = targetX;
+    setScrollX(targetX);
+  }, [isPlaying, followPlayhead]);
+
+  // Keep the playhead ruler aligned flush with the right edge of the keys during playback
   useEffect(() => {
     if (!isPlaying || !followPlayhead) return;
 
@@ -1557,15 +1823,19 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         rulerDragRef.current === 'ruler';
 
       if (!isUserPanning) {
-        const { scrollX: currX, playheadBeat: beat, beatWidth: bw, maxScrollX: maxX, gridW } =
+        const { scrollX: currX, playheadBeat: beat, beatWidth: bw, maxScrollX: maxX } =
           followRefs.current;
-        const anchorX = gridW * 0.35;
-        const targetX = Math.max(0, Math.min(maxX, beat * bw - anchorX));
+        const targetX = Math.max(0, Math.min(maxX, beat * bw - 1));
         const diff = targetX - currX;
 
-        if (Math.abs(diff) > 0.25) {
-          const alpha = 1 - Math.exp(-18 * dt);
-          const nextX = currX + diff * alpha;
+        if (Math.abs(diff) > 0.05) {
+          let nextX: number;
+          if (Math.abs(diff) <= 36) {
+            nextX = targetX;
+          } else {
+            const alpha = 1 - Math.exp(-22 * dt);
+            nextX = currX + diff * alpha;
+          }
           followRefs.current.scrollX = nextX;
           setScrollX(nextX);
         }
@@ -2045,7 +2315,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       >
         {/* Fixed Top Timeline Toolbar */}
         <div className="shrink-0 bg-[#131722] border-b border-white/[0.1] px-2.5 py-1.5 z-30 flex flex-wrap items-center justify-between gap-2">
-          {/* Left: Resolution, Scaling Tool, Follow Ruler Tool, Isolation Tool */}
+          {/* Left: Note Resolution + Active Layer Dropdown */}
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="h-8 sm:h-9 px-2 rounded-lg bg-[#0B0E14] border border-white/[0.1] flex items-center gap-1.5">
               <span className="text-[10px] font-semibold text-slate-400">Res</span>
@@ -2064,55 +2334,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               </select>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setTimeScaleModalOpen(true)}
-              title="Proportionally shrink or stretch all project notes & BPM"
-              className="h-8 sm:h-9 px-2.5 rounded-lg border bg-[#0B0E14] border-white/[0.1] text-slate-200 hover:text-white hover:border-amber-400/50 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <SvgTimeScale className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span className="hidden sm:inline">Scale / BPM</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setFollowPlayhead((v) => !v)}
-              aria-pressed={followPlayhead}
-              title={
-                followPlayhead
-                  ? 'Follow ruler during playback: On (F)'
-                  : 'Follow ruler during playback: Off (F)'
-              }
-              className={`h-8 sm:h-9 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
-                followPlayhead
-                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                  : 'bg-[#0B0E14] border-white/[0.1] text-slate-300 hover:text-white hover:border-white/25'
-              }`}
-            >
-              <SvgFollowPlayhead className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Follow</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onUpdateIsolation({ enabled: !isolation.enabled })}
-              aria-pressed={isolation.enabled}
-              title="Toggle Point A-B Isolation"
-              className={`h-8 sm:h-9 px-2.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer ${
-                isolation.enabled
-                  ? 'bg-sky-500/20 border-sky-400/50 text-sky-300'
-                  : 'bg-[#0B0E14] border-white/[0.1] text-slate-300 hover:text-white hover:border-white/25'
-              }`}
-            >
-              <SvgIsolation className="w-3.5 h-3.5 shrink-0" />
-              <span>A-B</span>
-            </button>
-          </div>
-
-          {/* Right: Layer Select Dropdown (right-aligned before Tool Bar) + Tool Bar + Inspector */}
-          <div className="flex flex-wrap items-center justify-end gap-1.5 ml-auto max-w-full">
             {activeLayer && (
-              <div ref={layerMenuWrapRef} className="relative ml-auto">
+              <div ref={layerMenuWrapRef} className="relative">
                 <button
                   type="button"
                   aria-expanded={layerMenuOpen}
@@ -2164,13 +2387,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   <div
                     role="listbox"
                     aria-label="Select Active Layer"
-                    className="absolute right-0 top-full mt-1.5 w-[304px] max-w-[calc(100vw-16px)] sm:w-[324px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-1"
+                    className="absolute left-0 top-full mt-1.5 w-[304px] max-w-[calc(100vw-16px)] sm:w-[324px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-1"
                   >
                     <div className="px-2 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                       <span>Active Layer</span>
                       <span>Hide / Mute / Lock</span>
                     </div>
-                    <div className="max-h-[260px] overflow-y-auto studio-scroll space-y-1">
+                    <div className="max-h-[min(260px,50dvh)] overflow-y-auto studio-scroll space-y-1">
                       {layers.map((layer) => {
                         const isSelected = layer.id === activeLayerId;
                         const isLocked = Boolean(layer.locked);
@@ -2309,7 +2532,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 )}
               </div>
             )}
+          </div>
 
+          {/* Right: Tool Bar (includes Inspector at furthest right inside toolbar) */}
+          <div className="flex flex-wrap items-center justify-end gap-1.5 ml-auto max-w-full">
             <TimelineFloatingToolbar
               activeTool={activeTool}
               onChangeTool={setActiveTool}
@@ -2330,34 +2556,28 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 setSelectedColRange(null);
               }}
               rulerBeat={rulerBeat}
+              totalBeats={totalBeats}
+              isolation={isolation}
+              onUpdateIsolation={onUpdateIsolation}
               isolationMinBeat={isolationMinBeat}
               isolationMaxBeat={isolationMaxBeat}
               onOpenDeleteColumn={handleOpenDeleteColumn}
+              onOpenTimeScale={() => setTimeScaleModalOpen(true)}
               onZoomIn={() => handleZoom(1.25)}
               onZoomOut={() => handleZoom(0.8)}
               onCopy={handleCopy}
               onPaste={handlePaste}
               hasSelection={selectedIds.size > 0}
               hasClipboard={clipboard.length > 0}
+              onTransposeOctave={handleTransposeOctave}
               onDeleteSelected={handleDeleteSelected}
               onUndo={onUndo}
               onRedo={onRedo}
               canUndo={canUndo}
               canRedo={canRedo}
+              inspectorOpen={inspectorOpen}
+              onToggleInspector={() => setInspectorOpen((v) => !v)}
             />
-
-            {!inspectorOpen && (
-              <button
-                type="button"
-                onClick={() => setInspectorOpen(true)}
-                title="Open Inspector Sidebar"
-                aria-label="Open Inspector Sidebar"
-                className="h-8 sm:h-9 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.1] text-slate-200 hover:text-white hover:border-white/25 flex items-center gap-1.5 text-xs font-medium cursor-pointer"
-              >
-                <SvgInspector className="w-4 h-4 text-amber-400" />
-                <span className="hidden sm:inline">Inspector</span>
-              </button>
-            )}
           </div>
         </div>
 
@@ -2374,8 +2594,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               </span>
             </div>
             <div className="flex-1 flex items-center justify-center px-1">
-              <span className="text-[10px] font-mono-tabular font-semibold text-slate-400">
-                {hoverCell.midi !== null ? midiToNoteName(hoverCell.midi) : 'Pitch'}
+              <span className="text-[10px] font-mono-tabular font-semibold text-slate-400 truncate">
+                {hoverCell.midi !== null ? midiToEnharmonicNoteName(hoverCell.midi) : 'Pitch'}
               </span>
             </div>
           </div>
@@ -2470,6 +2690,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           onZoomHorizontal={(factor, anchorX) => handleZoom(factor, anchorX)}
           onUpdateLayer={onUpdateLayer}
           onUpdateSection={onUpdateSection}
+          initialCollapsed={volumeViewState.collapsed}
+          initialTab={volumeViewState.activeTab}
+          initialTool={volumeViewState.tool}
+          onVolumeViewStateChange={setVolumeViewState}
         />
       </div>
 
@@ -2479,14 +2703,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         onClose={() => setInspectorOpen(false)}
         selectedNotes={selectedNotes}
         onUpdateSelectedNotes={handleUpdateSelectedNotes}
+        onTransposeOctave={handleTransposeOctave}
         onDeleteSelectedNotes={handleDeleteSelected}
         layers={layers}
         sections={sections}
         bars={bars}
         beatsPerBar={beatsPerBar}
-        isolation={isolation}
-        onUpdateIsolation={onUpdateIsolation}
-        rulerBeat={rulerBeat}
       />
 
       <TimelineTimeScaleModal

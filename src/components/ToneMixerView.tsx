@@ -12,6 +12,7 @@ import type {
   ToneGraphNode,
 } from '../types/music';
 import { makeId } from '../utils/projectStorage';
+import { getProjectViewMemory, setProjectViewMemory } from '../utils/viewMemory';
 import {
   buildDefaultToneGraph,
   customEffectToToneGraph,
@@ -33,6 +34,7 @@ import { ToneMixerToolbar } from './ToneMixerToolbar';
 
 const NODE_WIDTH = 196;
 const NODE_HEIGHT = 96;
+const GRID_SIZE = 24;
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 2.0;
 
@@ -121,15 +123,32 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
     [customEffects],
   );
 
+  const savedMemory = useMemo(() => getProjectViewMemory(project.id).mixer, [project.id]);
+
   const [paletteOpen, setPaletteOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+    savedMemory
+      ? savedMemory.paletteOpen
+      : typeof window !== 'undefined'
+        ? window.innerWidth >= 1024
+        : true,
   );
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+    savedMemory
+      ? savedMemory.inspectorOpen
+      : typeof window !== 'undefined'
+        ? window.innerWidth >= 1024
+        : true,
   );
 
-  const [activeTool, setActiveTool] = useState<MixerTool>('select');
-  const [selectSubMode, setSelectSubMode] = useState<SelectSubMode>('replace');
+  const [activeTool, setActiveTool] = useState<MixerTool>(
+    () => savedMemory?.activeTool ?? 'select',
+  );
+  const [selectSubMode, setSelectSubMode] = useState<SelectSubMode>(
+    () => savedMemory?.selectSubMode ?? 'replace',
+  );
+  const [snapToGrid, setSnapToGrid] = useState<boolean>(
+    () => savedMemory?.snapToGrid ?? false,
+  );
   const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(() => new Set());
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [clipboard, setClipboard] = useState<{
@@ -137,12 +156,32 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
     edges: ToneGraphEdge[];
   } | null>(null);
 
-  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 32, y: 24 });
-  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>(
+    () => savedMemory?.pan ?? { x: 32, y: 24 },
+  );
+  const [zoom, setZoom] = useState<number>(() => savedMemory?.zoom ?? 1);
   const panRef = useRef(pan);
   const zoomRef = useRef(zoom);
   panRef.current = pan;
   zoomRef.current = zoom;
+
+  useEffect(() => {
+    setProjectViewMemory(project.id, 'mixer', {
+      pan,
+      zoom,
+      snapToGrid,
+      activeTool,
+      selectSubMode,
+      paletteOpen,
+      inspectorOpen,
+    });
+  }, [activeTool, inspectorOpen, paletteOpen, pan, project.id, selectSubMode, snapToGrid, zoom]);
+
+  const snapCoordinate = useCallback(
+    (value: number) =>
+      snapToGrid ? Math.round(value / GRID_SIZE) * GRID_SIZE : Math.round(value),
+    [snapToGrid],
+  );
 
   const [wiringSourceNodeId, setWiringSourceNodeId] = useState<string | null>(null);
   const [pendingWire, setPendingWire] = useState<PendingWireState | null>(null);
@@ -349,6 +388,7 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
 
   const handlePaste = useCallback(() => {
     if (!clipboard || clipboard.nodes.length === 0) return;
+    const pasteOffset = snapToGrid ? GRID_SIZE * 2 : 40;
     const idMap = new Map<string, string>();
     const pastedNodes: ToneGraphNode[] = clipboard.nodes.map((node) => {
       const nextId = makeId('node');
@@ -356,8 +396,8 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
       return {
         ...JSON.parse(JSON.stringify(node)),
         id: nextId,
-        x: node.x + 40,
-        y: node.y + 40,
+        x: snapCoordinate(node.x + pasteOffset),
+        y: snapCoordinate(node.y + pasteOffset),
       };
     });
     const pastedEdges: ToneGraphEdge[] = clipboard.edges
@@ -384,7 +424,7 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
     });
     setSelectedNodeIds(new Set(pastedNodes.map((n) => n.id)));
     setSelectedEdgeId(null);
-  }, [clipboard, onChangeToneGraph]);
+  }, [clipboard, onChangeToneGraph, snapCoordinate, snapToGrid]);
 
   const handleSelectAll = useCallback(() => {
     setSelectedNodeIds(new Set(graph.nodes.map((n) => n.id)));
@@ -457,8 +497,8 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
         id,
         type: payload.type,
         label: payload.label,
-        x: Math.round(worldX),
-        y: Math.round(worldY),
+        x: snapCoordinate(worldX),
+        y: snapCoordinate(worldY),
         enabled: true,
         ...(payload.type === 'layerSource'
           ? { layerId: payload.layerId ?? project.layers[0]?.id }
@@ -485,7 +525,7 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
       setSelectedNodeIds(new Set([id]));
       setSelectedEdgeId(null);
     },
-    [onChangeToneGraph, project.layers],
+    [onChangeToneGraph, project.layers, snapCoordinate],
   );
 
   const handleSpawnFromPalette = useCallback(
@@ -561,6 +601,8 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
       } else if (key === 'h') {
         setActiveTool('pan');
         setWiringSourceNodeId(null);
+      } else if (key === 'g') {
+        setSnapToGrid((v) => !v);
       } else if (e.key === '+' || e.key === '=') {
         e.preventDefault();
         handleZoomIn();
@@ -798,8 +840,8 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
           const nextNodes = prev.nodes.map((n) => {
             const orig = initPos.get(n.id);
             if (!orig) return n;
-            const nx = Math.round(orig.x + dx);
-            const ny = Math.round(orig.y + dy);
+            const nx = snapCoordinate(orig.x + dx);
+            const ny = snapCoordinate(orig.y + dy);
             if (nx !== n.x || ny !== n.y) {
               moved = true;
               return { ...n, x: nx, y: ny };
@@ -1115,9 +1157,10 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
           onPointerCancel={handleCanvasPointerUp}
           className={`absolute inset-0 touch-canvas ${cursorClass}`}
           style={{
-            backgroundImage:
-              'radial-gradient(circle, rgba(148, 163, 184, 0.16) 1px, transparent 1px)',
-            backgroundSize: `${24 * zoom}px ${24 * zoom}px`,
+            backgroundImage: snapToGrid
+              ? 'radial-gradient(circle, rgba(56, 189, 248, 0.34) 1.25px, transparent 1.25px)'
+              : 'radial-gradient(circle, rgba(148, 163, 184, 0.16) 1px, transparent 1px)',
+            backgroundSize: `${GRID_SIZE * zoom}px ${GRID_SIZE * zoom}px`,
             backgroundPosition: `${pan.x}px ${pan.y}px`,
           }}
         >
@@ -1384,6 +1427,8 @@ export const ToneMixerView: React.FC<ToneMixerViewProps> = ({
           }}
           selectSubMode={selectSubMode}
           onChangeSelectSubMode={setSelectSubMode}
+          snapToGrid={snapToGrid}
+          onToggleSnapToGrid={() => setSnapToGrid((v) => !v)}
           onSelectAll={handleSelectAll}
           onZoomIn={handleZoomIn}
           onZoomOut={handleZoomOut}

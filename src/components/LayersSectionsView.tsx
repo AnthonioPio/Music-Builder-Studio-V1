@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { getProjectViewMemory, setProjectViewMemory } from '../utils/viewMemory';
 import {
   INSTRUMENTS,
   LAYER_COLORS,
@@ -16,6 +17,7 @@ import {
   SvgArrowDown,
   SvgArrowUp,
   SvgCheck,
+  SvgChevronDown,
   SvgClear,
   SvgCopy,
   SvgEye,
@@ -29,6 +31,7 @@ import {
 } from './Icons';
 
 interface LayersSectionsViewProps {
+  projectId: string;
   bars: number;
   beatsPerBar: number;
   notes: NoteItem[];
@@ -37,6 +40,7 @@ interface LayersSectionsViewProps {
   onSelectActiveLayer: (id: string) => void;
   onAddLayer: () => void;
   onUpdateLayer: (id: string, patch: Partial<Layer>) => void;
+  onMoveLayer: (id: string, direction: 'up' | 'down') => void;
   onCopyLayer: (id: string) => void;
   onDeleteLayer: (id: string) => void;
   sections: Section[];
@@ -54,6 +58,7 @@ interface LayersSectionsViewProps {
 const MUTED_LAYER_COLOR = '#4B5563';
 
 export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
+  projectId,
   bars,
   beatsPerBar,
   notes,
@@ -62,6 +67,7 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
   onSelectActiveLayer,
   onAddLayer,
   onUpdateLayer,
+  onMoveLayer,
   onCopyLayer,
   onDeleteLayer,
   sections,
@@ -75,11 +81,62 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
   onSelectNoteIds,
   onOpenTimeline,
 }) => {
-  const [mobilePanel, setMobilePanel] = useState<'layers' | 'sections'>('layers');
-  const [assignBarInput, setAssignBarInput] = useState<number>(1);
-  const [assignSectionId, setAssignSectionId] = useState<string>('');
+  const savedMemory = useMemo(() => getProjectViewMemory(projectId).layers, [projectId]);
+  const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const scrollTopRef = useRef<number>(savedMemory?.scrollTop ?? 0);
+  const restoredScrollRef = useRef<boolean>(false);
+
+  const [mobilePanel, setMobilePanel] = useState<'layers' | 'sections'>(
+    () => savedMemory?.mobilePanel ?? 'layers',
+  );
+  const [assignBarInput, setAssignBarInput] = useState<number>(
+    () => savedMemory?.assignBarInput ?? 1,
+  );
+  const [assignSectionId, setAssignSectionId] = useState<string>(
+    () => savedMemory?.assignSectionId ?? '',
+  );
   const [copyTargetBars, setCopyTargetBars] = useState<Record<string, number>>({});
   const [selectionStatus, setSelectionStatus] = useState<string | null>(null);
+  const [collapsedLayerIds, setCollapsedLayerIds] = useState<Record<string, boolean>>({});
+  const [collapsedSectionIds, setCollapsedSectionIds] = useState<Record<string, boolean>>({});
+
+  const toggleLayerCollapsed = useCallback((id: string) => {
+    setCollapsedLayerIds((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
+  }, []);
+
+  const toggleSectionCollapsed = useCallback((id: string) => {
+    setCollapsedSectionIds((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }));
+  }, []);
+
+  const persistLayersMemory = useCallback(
+    (scrollTopVal: number) => {
+      setProjectViewMemory(projectId, 'layers', {
+        scrollTop: scrollTopVal,
+        mobilePanel,
+        assignBarInput,
+        assignSectionId,
+      });
+    },
+    [assignBarInput, assignSectionId, mobilePanel, projectId],
+  );
+
+  useLayoutEffect(() => {
+    const el = scrollWrapRef.current;
+    if (el && savedMemory && savedMemory.scrollTop > 0) {
+      el.scrollTop = savedMemory.scrollTop;
+    }
+    restoredScrollRef.current = true;
+  }, [savedMemory]);
+
+  useEffect(() => {
+    persistLayersMemory(scrollTopRef.current);
+  }, [persistLayersMemory]);
+
+  useEffect(() => {
+    return () => {
+      persistLayersMemory(scrollTopRef.current);
+    };
+  }, [persistLayersMemory]);
 
   const maxBar = Math.max(1, Math.ceil(bars));
   const layerMap = useMemo(() => new Map(layers.map((l) => [l.id, l])), [layers]);
@@ -242,7 +299,16 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
       </div>
 
       {/* Main Split Grid: Layers + Sections */}
-      <div className="flex-1 min-h-0 overflow-y-auto studio-scroll p-3 sm:p-5">
+      <div
+        ref={scrollWrapRef}
+        onScroll={(e) => {
+          if (!restoredScrollRef.current) return;
+          const top = e.currentTarget.scrollTop;
+          scrollTopRef.current = top;
+          persistLayersMemory(top);
+        }}
+        className="flex-1 min-h-0 overflow-y-auto studio-scroll p-3 sm:p-5"
+      >
         <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
           {/* LEFT COLUMN: LAYERS */}
           <section
@@ -269,11 +335,12 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
             </div>
 
             <div className="space-y-3">
-              {layers.map((layer) => {
+              {layers.map((layer, layerIdx) => {
                 const isActive = layer.id === activeLayerId;
                 const isLocked = Boolean(layer.locked);
                 const isHidden = Boolean(layer.hidden);
                 const isMuted = Boolean(layer.muted);
+                const isLayerCollapsed = collapsedLayerIds[layer.id] ?? true;
                 const normalizedHex = normalizeHexColor(layer.color);
                 const displayColor = isMuted
                   ? isLocked
@@ -289,7 +356,7 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                 return (
                   <div
                     key={layer.id}
-                    className={`rounded-xl p-3.5 border transition-colors space-y-3 ${
+                    className={`rounded-xl p-3.5 border transition-colors ${
                       isHidden
                         ? 'bg-[#10131C] border-white/[0.05] opacity-75'
                         : isActive
@@ -297,8 +364,33 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                           : 'bg-[#131722] border-white/[0.08]'
                     } ${isLocked ? 'border-amber-500/35' : ''}`}
                   >
-                    {/* Header Row: Active Radio + Name + Lock + Hide */}
-                    <div className="flex items-center gap-2">
+                    {/* Header Row: Reorder + Active Radio + Name + Lock + Hide + Collapse */}
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2">
+                      {layers.length > 1 && (
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={layerIdx === 0}
+                            onClick={() => onMoveLayer(layer.id, 'up')}
+                            title="Move layer up"
+                            aria-label={`Move ${layer.name} up`}
+                            className="w-7 h-9 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-slate-300 hover:text-white flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                          >
+                            <SvgArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={layerIdx === layers.length - 1}
+                            onClick={() => onMoveLayer(layer.id, 'down')}
+                            title="Move layer down"
+                            aria-label={`Move ${layer.name} down`}
+                            className="w-7 h-9 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-slate-300 hover:text-white flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                          >
+                            <SvgArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => onSelectActiveLayer(layer.id)}
@@ -321,7 +413,7 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                         value={layer.name}
                         onChange={(e) => onUpdateLayer(layer.id, { name: e.target.value })}
                         aria-label="Layer name"
-                        className={`flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-xs font-medium focus:outline-none focus:border-amber-500 disabled:opacity-60 ${
+                        className={`flex-1 min-w-[96px] h-9 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-xs font-medium focus:outline-none focus:border-amber-500 disabled:opacity-60 ${
                           isHidden ? 'text-slate-400 line-through' : 'text-slate-100'
                         }`}
                       />
@@ -368,120 +460,143 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                           <SvgEye className="w-4 h-4" />
                         )}
                       </button>
-                    </div>
 
-                    {/* Color Swatches & Custom Picker */}
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-slate-400 shrink-0">
-                        Color{isActive ? ' · Active' : ''}
-                        {isHidden ? ' · Hidden' : ''}
-                      </span>
-                      <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                        {LAYER_COLORS.map((hex) => {
-                          const activeHex = normalizedHex.toLowerCase() === hex.toLowerCase();
-                          return (
-                            <button
-                              key={hex}
-                              type="button"
-                              disabled={isLocked}
-                              onClick={() => onUpdateLayer(layer.id, { color: hex })}
-                              title={`Set color ${hex}`}
-                              aria-label={`Set ${layer.name} color ${hex}`}
-                              className={`w-4 h-4 rounded-full border transition-transform disabled:opacity-40 disabled:pointer-events-none cursor-pointer ${
-                                activeHex
-                                  ? 'border-white scale-110'
-                                  : 'border-white/20 hover:scale-110'
-                              }`}
-                              style={{ backgroundColor: hex }}
-                            />
-                          );
-                        })}
-                        <label
-                          title="Pick custom layer color"
-                          className={`relative w-6 h-5 rounded border border-white/20 overflow-hidden cursor-pointer shrink-0 ${
-                            isLocked ? 'opacity-40 pointer-events-none' : ''
-                          }`}
-                          style={{ backgroundColor: normalizedHex }}
-                        >
-                          <input
-                            type="color"
-                            disabled={isLocked}
-                            value={normalizedHex}
-                            onChange={(e) => onUpdateLayer(layer.id, { color: e.target.value })}
-                            aria-label={`Custom color for ${layer.name}`}
-                            className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
-                          />
-                        </label>
-                      </div>
-                    </div>
-
-                    {/* Instrument Selector (Tone FX handled in Tone Mixer View) */}
-                    <div>
-                      <select
-                        disabled={isLocked}
-                        value={layer.instrumentId}
-                        onChange={(e) =>
-                          onUpdateLayer(layer.id, {
-                            instrumentId: e.target.value as Layer['instrumentId'],
-                          })
-                        }
-                        aria-label={`Instrument for ${layer.name}`}
-                        className="w-full h-8 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-[11px] text-slate-200 focus:outline-none disabled:opacity-45"
-                      >
-                        {INSTRUMENTS.map((inst) => (
-                          <option key={inst.id} value={inst.id}>
-                            {inst.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {/* Bottom Row: Select Unhidden Notes + Duplicate + Delete */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
                       <button
                         type="button"
-                        disabled={unhiddenCount === 0}
-                        onClick={(e) => handleSelectLayerUnhiddenNotes(layer, e.shiftKey)}
-                        title={
-                          isHidden
-                            ? 'Unhide this layer to select its notes'
-                            : 'Select all unhidden notes in this layer (Shift+Click to add)'
+                        onClick={() => toggleLayerCollapsed(layer.id)}
+                        aria-expanded={!isLayerCollapsed}
+                        aria-label={
+                          isLayerCollapsed
+                            ? `Expand ${layer.name} details`
+                            : `Collapse ${layer.name} details`
                         }
-                        className="h-8 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 text-[11px] font-semibold flex items-center gap-1.5 disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+                        title={isLayerCollapsed ? 'Expand layer' : 'Collapse layer'}
+                        className="w-9 h-9 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-slate-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                       >
-                        <SvgSelectAll className="w-3.5 h-3.5 shrink-0" />
-                        <span>
-                          {isHidden
-                            ? 'Layer Hidden'
-                            : `Select Unhidden (${unhiddenCount})`}
-                        </span>
+                        <SvgChevronDown
+                          className={`w-4 h-4 transition-transform ${
+                            isLayerCollapsed ? '-rotate-90' : ''
+                          }`}
+                        />
                       </button>
+                    </div>
 
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onCopyLayer(layer.id)}
-                          title="Duplicate layer and all its notes"
-                          className="h-8 px-2.5 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-slate-300 hover:text-white flex items-center gap-1.5 text-[11px] font-medium cursor-pointer"
-                        >
-                          <SvgCopy className="w-3.5 h-3.5" />
-                          <span>Duplicate</span>
-                        </button>
+                    {!isLayerCollapsed && (
+                      <div className="mt-3 space-y-3">
+                        {/* Color Swatches & Custom Picker */}
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] text-slate-400 shrink-0">
+                            Color{isActive ? ' · Active' : ''}
+                            {isHidden ? ' · Hidden' : ''}
+                          </span>
+                          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                            {LAYER_COLORS.map((hex) => {
+                              const activeHex = normalizedHex.toLowerCase() === hex.toLowerCase();
+                              return (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  disabled={isLocked}
+                                  onClick={() => onUpdateLayer(layer.id, { color: hex })}
+                                  title={`Set color ${hex}`}
+                                  aria-label={`Set ${layer.name} color ${hex}`}
+                                  className={`w-4 h-4 rounded-full border transition-transform disabled:opacity-40 disabled:pointer-events-none cursor-pointer ${
+                                    activeHex
+                                      ? 'border-white scale-110'
+                                      : 'border-white/20 hover:scale-110'
+                                  }`}
+                                  style={{ backgroundColor: hex }}
+                                />
+                              );
+                            })}
+                            <label
+                              title="Pick custom layer color"
+                              className={`relative w-6 h-5 rounded border border-white/20 overflow-hidden cursor-pointer shrink-0 ${
+                                isLocked ? 'opacity-40 pointer-events-none' : ''
+                              }`}
+                              style={{ backgroundColor: normalizedHex }}
+                            >
+                              <input
+                                type="color"
+                                disabled={isLocked}
+                                value={normalizedHex}
+                                onChange={(e) => onUpdateLayer(layer.id, { color: e.target.value })}
+                                aria-label={`Custom color for ${layer.name}`}
+                                className="opacity-0 absolute inset-0 w-full h-full cursor-pointer"
+                              />
+                            </label>
+                          </div>
+                        </div>
 
-                        {layers.length > 1 && (
+                        {/* Instrument Selector (Tone FX handled in Tone Mixer View) */}
+                        <div>
+                          <select
+                            disabled={isLocked}
+                            value={layer.instrumentId}
+                            onChange={(e) =>
+                              onUpdateLayer(layer.id, {
+                                instrumentId: e.target.value as Layer['instrumentId'],
+                              })
+                            }
+                            aria-label={`Instrument for ${layer.name}`}
+                            className="w-full h-8 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-[11px] text-slate-200 focus:outline-none disabled:opacity-45"
+                          >
+                            {INSTRUMENTS.map((inst) => (
+                              <option key={inst.id} value={inst.id}>
+                                {inst.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        {/* Bottom Row: Select Unhidden Notes + Duplicate + Delete */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
                           <button
                             type="button"
-                            disabled={isLocked}
-                            onClick={() => onDeleteLayer(layer.id)}
-                            title={isLocked ? 'Unlock layer to delete' : 'Delete layer'}
-                            className="h-8 px-2.5 rounded-lg bg-[#0B0E14] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-400 hover:text-rose-300 flex items-center gap-1.5 text-[11px] font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                            disabled={unhiddenCount === 0}
+                            onClick={(e) => handleSelectLayerUnhiddenNotes(layer, e.shiftKey)}
+                            title={
+                              isHidden
+                                ? 'Unhide this layer to select its notes'
+                                : 'Select all unhidden notes in this layer (Shift+Click to add)'
+                            }
+                            className="h-8 px-2.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/35 text-sky-300 text-[11px] font-semibold flex items-center gap-1.5 disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
                           >
-                            <SvgClear className="w-3.5 h-3.5" />
-                            <span>Delete</span>
+                            <SvgSelectAll className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {isHidden
+                                ? 'Layer Hidden'
+                                : `Select Unhidden (${unhiddenCount})`}
+                            </span>
                           </button>
-                        )}
+
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onCopyLayer(layer.id)}
+                              title="Duplicate layer and all its notes"
+                              className="h-8 px-2.5 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-slate-300 hover:text-white flex items-center gap-1.5 text-[11px] font-medium cursor-pointer"
+                            >
+                              <SvgCopy className="w-3.5 h-3.5" />
+                              <span>Duplicate</span>
+                            </button>
+
+                            {layers.length > 1 && (
+                              <button
+                                type="button"
+                                disabled={isLocked}
+                                onClick={() => onDeleteLayer(layer.id)}
+                                title={isLocked ? 'Unlock layer to delete' : 'Delete layer'}
+                                className="h-8 px-2.5 rounded-lg bg-[#0B0E14] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-400 hover:text-rose-300 flex items-center gap-1.5 text-[11px] font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                              >
+                                <SvgClear className="w-3.5 h-3.5" />
+                                <span>Delete</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 );
               })}
@@ -584,13 +699,14 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                   const isSkipped = Boolean(sec.skip);
                   const isHidden = Boolean(sec.hidden);
                   const isLocked = Boolean(sec.locked);
+                  const isSectionCollapsed = collapsedSectionIds[sec.id] ?? true;
                   const normalizedSecColor = normalizeHexColor(sec.color, '#38BDF8');
                   const unhiddenCount = unhiddenNotesBySection.get(sec.id)?.length ?? 0;
 
                   return (
                     <div
                       key={sec.id}
-                      className={`rounded-xl p-3.5 border space-y-3 transition-opacity ${
+                      className={`rounded-xl p-3.5 border transition-opacity ${
                         isHidden
                           ? 'bg-[#10131C] border-white/[0.05] opacity-75'
                           : isLocked
@@ -602,8 +718,8 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                                 : 'bg-[#131722] border-white/[0.06] opacity-80'
                       }`}
                     >
-                      {/* Top Row: Reorder + Color Indicator + Name + Lock + Hide + Go + Delete */}
-                      <div className="flex items-center gap-1.5">
+                      {/* Top Row: Reorder + Color Indicator + Name + Lock + Hide + Go + Collapse */}
+                      <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
                         {sections.length > 1 && (
                           <div className="flex items-center gap-0.5 shrink-0">
                             <button
@@ -640,7 +756,7 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                           value={sec.name}
                           onChange={(e) => onUpdateSection(sec.id, { name: e.target.value })}
                           aria-label="Section name"
-                          className={`flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-xs font-medium disabled:opacity-60 ${
+                          className={`flex-1 min-w-[96px] h-9 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-xs font-medium disabled:opacity-60 ${
                             isHidden || !isEnabled || isSkipped
                               ? 'text-slate-400 line-through'
                               : 'text-slate-100'
@@ -700,15 +816,26 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
 
                         <button
                           type="button"
-                          disabled={isLocked}
-                          onClick={() => onDeleteSection(sec.id)}
-                          className="w-9 h-9 rounded-lg bg-[#0B0E14] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-400 hover:text-rose-300 flex items-center justify-center disabled:opacity-35 disabled:pointer-events-none cursor-pointer shrink-0"
-                          title={isLocked ? 'Unlock section to delete' : 'Delete section'}
+                          onClick={() => toggleSectionCollapsed(sec.id)}
+                          aria-expanded={!isSectionCollapsed}
+                          aria-label={
+                            isSectionCollapsed
+                              ? `Expand ${sec.name} details`
+                              : `Collapse ${sec.name} details`
+                          }
+                          title={isSectionCollapsed ? 'Expand section' : 'Collapse section'}
+                          className="w-9 h-9 rounded-lg bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-slate-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                         >
-                          <SvgClear className="w-4 h-4" />
+                          <SvgChevronDown
+                            className={`w-4 h-4 transition-transform ${
+                              isSectionCollapsed ? '-rotate-90' : ''
+                            }`}
+                          />
                         </button>
                       </div>
 
+                      {!isSectionCollapsed && (
+                        <div className="mt-3 space-y-3">
                       {/* Audio / Skip Controls + Bar Range */}
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         <label className="space-y-1">
@@ -827,7 +954,7 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Bottom Row: Select Unhidden Notes + Copy to Bar */}
+                      {/* Bottom Row: Select Unhidden Notes + Copy to Bar + Delete */}
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/[0.06]">
                         <button
                           type="button"
@@ -848,7 +975,7 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                           </span>
                         </button>
 
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-[11px] text-slate-400 whitespace-nowrap">
                             Copy to Bar
                           </span>
@@ -874,8 +1001,22 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                             <SvgCopy className="w-3.5 h-3.5" />
                             <span>Copy</span>
                           </button>
+
+                          <button
+                            type="button"
+                            disabled={isLocked}
+                            onClick={() => onDeleteSection(sec.id)}
+                            title={isLocked ? 'Unlock section to delete' : 'Delete section'}
+                            aria-label={isLocked ? `Unlock ${sec.name} to delete` : `Delete ${sec.name}`}
+                            className="h-8 px-2.5 rounded-lg bg-[#0B0E14] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-400 hover:text-rose-300 flex items-center gap-1.5 text-[11px] font-medium disabled:opacity-35 disabled:pointer-events-none cursor-pointer"
+                          >
+                            <SvgClear className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
                         </div>
                       </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })

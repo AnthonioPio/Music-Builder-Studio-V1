@@ -111,14 +111,14 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
   return (
     <>
       <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-[1px] z-30 lg:hidden"
+        className="absolute inset-0 bg-black/50 backdrop-blur-[1px] z-30 lg:hidden"
         onClick={onClose}
         aria-hidden="true"
       />
 
       <aside
         aria-label="Tone Mixer Inspector"
-        className="fixed right-0 top-[97px] bottom-0 w-[88vw] max-w-[340px] lg:static lg:w-[320px] xl:w-[340px] shrink-0 bg-[#131722] border-l border-white/[0.08] flex flex-col z-40 shadow-2xl lg:shadow-none"
+        className="absolute inset-y-0 right-0 w-[88vw] max-w-[340px] lg:static lg:w-[320px] xl:w-[340px] shrink-0 bg-[#131722] border-l border-white/[0.08] flex flex-col z-40 shadow-2xl lg:shadow-none"
       >
         <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.08] shrink-0">
           <h2 className="text-xs font-semibold text-slate-100">

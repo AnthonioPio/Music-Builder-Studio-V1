@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ViewMode } from '../types/music';
 import {
   SvgChevronDown,
   SvgClear,
   SvgFolder,
+  SvgFollowPlayhead,
   SvgGuitarView,
   SvgLayersView,
   SvgLoop,
@@ -30,6 +32,9 @@ interface TopToolbarProps {
   onReturn: () => void;
   loopEnabled: boolean;
   onToggleLoop: () => void;
+  showFollowControl?: boolean;
+  followEnabled?: boolean;
+  onToggleFollow?: () => void;
   bars: number;
   onChangeBars: (bars: number) => void;
   bpm: number;
@@ -164,6 +169,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onReturn,
   loopEnabled,
   onToggleLoop,
+  showFollowControl = false,
+  followEnabled = true,
+  onToggleFollow,
   bars,
   onChangeBars,
   bpm,
@@ -175,9 +183,16 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   isExporting,
 }) => {
   const [trackMenuOpen, setTrackMenuOpen] = useState(false);
-  const [menuPosition, setMenuPosition] = useState<{ top: number; right: number }>({
+  const [menuPosition, setMenuPosition] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  }>({
     top: 98,
-    right: 16,
+    left: 16,
+    width: 310,
+    maxHeight: 400,
   });
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const menuPanelRef = useRef<HTMLDivElement | null>(null);
@@ -186,10 +201,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     const btn = menuButtonRef.current;
     if (!btn) return;
     const rect = btn.getBoundingClientRect();
-    const right = Math.max(12, window.innerWidth - rect.right);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const pad = 8;
+    const width = Math.min(320, Math.max(220, vw - pad * 2));
+    let left = rect.right - width;
+    if (left < pad) left = pad;
+    if (left + width > vw - pad) left = vw - pad - width;
+    const top = Math.min(rect.bottom + 6, Math.max(pad, vh - 180));
+    const maxHeight = Math.max(150, vh - top - pad);
     setMenuPosition({
-      top: rect.bottom + 6,
-      right,
+      top,
+      left,
+      width,
+      maxHeight,
     });
   };
 
@@ -225,15 +250,17 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     window.addEventListener('pointerdown', handlePointerDown);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('resize', handleResize);
+    window.addEventListener('scroll', handleResize, true);
     return () => {
       window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('resize', handleResize);
+      window.removeEventListener('scroll', handleResize, true);
     };
   }, [trackMenuOpen]);
 
   return (
-    <header className="shrink-0 bg-[#131722] border-b border-white/[0.08] z-30 select-none">
+    <header className="shrink-0 relative bg-[#131722] border-b border-white/[0.08] z-40 select-none">
       {/* Row 1: Studio Brand + Project Manager beside Views Switcher */}
       <div className="flex items-center justify-between gap-3 px-3 sm:px-4 h-12 border-b border-white/[0.06]">
         <div className="flex items-center gap-3 min-w-0">
@@ -425,6 +452,34 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <SvgLoop className="w-4 h-4" />
             <span className="hidden xl:inline">Loop</span>
           </button>
+
+          {showFollowControl && onToggleFollow && (
+            <button
+              type="button"
+              onClick={onToggleFollow}
+              disabled={isExporting}
+              aria-pressed={followEnabled}
+              title={
+                viewMode === 'sheet'
+                  ? followEnabled
+                    ? 'Follow current playing note: On (F)'
+                    : 'Follow current playing note: Off (F)'
+                  : followEnabled
+                    ? 'Follow ruler during playback: On (F)'
+                    : 'Follow ruler during playback: Off (F)'
+              }
+              className={`min-h-[40px] min-w-[42px] px-2.5 rounded-lg border flex items-center justify-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                followEnabled
+                  ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                  : 'bg-[#1A202E] border-white/[0.08] text-slate-300 hover:bg-[#232B3E]'
+              }`}
+            >
+              <SvgFollowPlayhead className="w-4 h-4" />
+              <span className="hidden xl:inline">
+                {viewMode === 'sheet' ? 'Follow Note' : 'Follow'}
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Grouped Dropdown Menu for Bars, BPM, Beats/Bar & Clear All Notes */}
@@ -459,78 +514,86 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         </div>
       </div>
 
-      {/* Track & Timing Dropdown Panel (fixed-positioned to prevent horizontal-scroll clipping) */}
-      {trackMenuOpen && (
-        <div
-          ref={menuPanelRef}
-          role="menu"
-          aria-label="Track and Timing Controls"
-          style={{ top: menuPosition.top, right: menuPosition.right }}
-          className="fixed z-50 w-[300px] sm:w-[320px] rounded-xl bg-[#131722] border border-white/[0.12] shadow-2xl p-3 space-y-3"
-        >
-          {/* Timing Inputs */}
-          <div className="space-y-1.5">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-0.5">
-              Song Timing
-            </div>
+      {/* Track & Timing Dropdown Panel (portaled to document.body at z-[75] so it always sits above all views) */}
+      {trackMenuOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuPanelRef}
+            role="menu"
+            aria-label="Track and Timing Controls"
+            style={{
+              top: menuPosition.top,
+              left: menuPosition.left,
+              width: menuPosition.width,
+              maxHeight: menuPosition.maxHeight,
+            }}
+            className="fixed z-[75] overflow-y-auto studio-scroll rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-3 space-y-3"
+          >
+            {/* Timing Inputs */}
             <div className="space-y-1.5">
-              <ToolbarNumberField
-                label="Bars"
-                ariaLabel="Number of bars"
-                value={bars}
-                min={1}
-                max={256}
-                step={0.5}
-                allowDecimal
-                widthClass="w-16"
-                fullWidth
-                onCommit={onChangeBars}
-              />
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-0.5">
+                Song Timing
+              </div>
+              <div className="space-y-1.5">
+                <ToolbarNumberField
+                  label="Bars"
+                  ariaLabel="Number of bars"
+                  value={bars}
+                  min={1}
+                  max={256}
+                  step={0.5}
+                  allowDecimal
+                  widthClass="w-16"
+                  fullWidth
+                  onCommit={onChangeBars}
+                />
 
-              <ToolbarNumberField
-                label="BPM"
-                ariaLabel="Tempo BPM"
-                value={bpm}
-                min={20}
-                max={320}
-                step={1}
-                widthClass="w-16"
-                valueColorClass="text-amber-300"
-                fullWidth
-                onCommit={onChangeBpm}
-              />
+                <ToolbarNumberField
+                  label="BPM"
+                  ariaLabel="Tempo BPM"
+                  value={bpm}
+                  min={20}
+                  max={320}
+                  step={1}
+                  widthClass="w-16"
+                  valueColorClass="text-amber-300"
+                  fullWidth
+                  onCommit={onChangeBpm}
+                />
 
-              <ToolbarNumberField
-                label="Beats / Bar"
-                ariaLabel="Beats per bar"
-                value={beatsPerBar}
-                min={1}
-                max={16}
-                step={1}
-                widthClass="w-16"
-                fullWidth
-                onCommit={onChangeBeatsPerBar}
-              />
+                <ToolbarNumberField
+                  label="Beats / Bar"
+                  ariaLabel="Beats per bar"
+                  value={beatsPerBar}
+                  min={1}
+                  max={16}
+                  step={1}
+                  widthClass="w-16"
+                  fullWidth
+                  onCommit={onChangeBeatsPerBar}
+                />
+              </div>
             </div>
-          </div>
 
-          {/* Clear All Notes */}
-          <div className="pt-2 border-t border-white/[0.08]">
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setTrackMenuOpen(false);
-                onClearAll();
-              }}
-              className="w-full min-h-[40px] px-3 rounded-lg bg-[#1A202E] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-200 hover:text-rose-300 flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer"
-            >
-              <SvgClear className="w-4 h-4 shrink-0" />
-              <span>Clear All Notes</span>
-            </button>
-          </div>
-        </div>
-      )}
+            {/* Clear All Notes */}
+            <div className="pt-2 border-t border-white/[0.08]">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setTrackMenuOpen(false);
+                  onClearAll();
+                }}
+                className="w-full min-h-[40px] px-3 rounded-lg bg-[#1A202E] hover:bg-rose-500/20 border border-white/[0.08] hover:border-rose-500/40 text-slate-200 hover:text-rose-300 flex items-center justify-center gap-2 text-xs font-medium transition-colors cursor-pointer"
+              >
+                <SvgClear className="w-4 h-4 shrink-0" />
+                <span>Clear All Notes</span>
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
     </header>
   );
 };

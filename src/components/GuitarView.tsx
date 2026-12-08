@@ -12,6 +12,7 @@ import {
   songBeatToPlayableOffset,
 } from '../constants/audioCatalog';
 import type { Layer, ProjectData } from '../types/music';
+import { getProjectViewMemory, setProjectViewMemory } from '../utils/viewMemory';
 import { SvgChevronDown, SvgLock, SvgMute, SvgVolume } from './Icons';
 
 interface GuitarViewProps {
@@ -141,15 +142,15 @@ function buildFretGeometry(
     fretLinesX.push(acc);
   }
 
-  const headerSpace = 34;
-  const footerSpace = 34;
-  const maxNeckHeight = Math.max(150, height - headerSpace - footerSpace);
-  const neckHeight = Math.min(maxNeckHeight, Math.max(165, stringCount * 42));
+  const headerSpace = Math.min(34, Math.max(18, Math.round(height * 0.12)));
+  const footerSpace = Math.min(34, Math.max(18, Math.round(height * 0.12)));
+  const maxNeckHeight = Math.max(96, height - headerSpace - footerSpace);
+  const neckHeight = Math.min(maxNeckHeight, Math.max(96, stringCount * 42));
   const neckTop = Math.round((height - neckHeight) / 2);
   const neckBottom = neckTop + neckHeight;
 
-  const stringPad = Math.max(18, Math.round(neckHeight * 0.11));
-  const innerH = Math.max(60, neckHeight - stringPad * 2);
+  const stringPad = Math.max(10, Math.min(22, Math.round(neckHeight * 0.11)));
+  const innerH = Math.max(40, neckHeight - stringPad * 2);
   const stringYs: number[] = [];
   for (let s = 0; s < stringCount; s++) {
     const t = stringCount === 1 ? 0.5 : s / (stringCount - 1);
@@ -178,22 +179,36 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
   onTogglePlayStop,
   onUpdateLayer,
 }) => {
+  const savedMemory = useMemo(() => getProjectViewMemory(project.id).guitar, [project.id]);
+
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const muteMenuRef = useRef<HTMLDivElement | null>(null);
   const sectionsMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [stageSize, setStageSize] = useState({ width: 960, height: 420 });
-  const [tuningId, setTuningId] = useState<TuningId>('standard');
-  const [capo, setCapo] = useState<number>(0);
-  const userEditedFretsRef = useRef<boolean>(false);
-  const [fretCount, setFretCount] = useState<number>(() =>
-    typeof window !== 'undefined' && window.innerHeight > window.innerWidth ? 12 : 19,
+  const [tuningId, setTuningId] = useState<TuningId>(() => savedMemory?.tuningId ?? 'standard');
+  const [capo, setCapo] = useState<number>(() => savedMemory?.capo ?? 0);
+  const userEditedFretsRef = useRef<boolean>(savedMemory?.userEditedFrets ?? false);
+  const [userEditedFrets, setUserEditedFrets] = useState<boolean>(
+    () => savedMemory?.userEditedFrets ?? false,
   );
-  const [voicingMode, setVoicingMode] = useState<VoicingMode>('smart');
-  const [layerFilterId, setLayerFilterId] = useState<string>('all');
-  const [showNoteLabels, setShowNoteLabels] = useState<boolean>(true);
-  const [showUpcoming, setShowUpcoming] = useState<boolean>(false);
+  const [fretCount, setFretCount] = useState<number>(() => {
+    if (savedMemory?.userEditedFrets) return savedMemory.fretCount;
+    return typeof window !== 'undefined' && window.innerHeight > window.innerWidth ? 12 : 19;
+  });
+  const [voicingMode, setVoicingMode] = useState<VoicingMode>(
+    () => savedMemory?.voicingMode ?? 'smart',
+  );
+  const [selectedLayerId, setSelectedLayerId] = useState<string>(
+    () => savedMemory?.selectedLayerId || activeLayerId || project.layers[0]?.id || '',
+  );
+  const [showNoteLabels, setShowNoteLabels] = useState<boolean>(
+    () => savedMemory?.showNoteLabels ?? true,
+  );
+  const [showUpcoming, setShowUpcoming] = useState<boolean>(
+    () => savedMemory?.showUpcoming ?? false,
+  );
   const [sectionsMenuOpen, setSectionsMenuOpen] = useState<boolean>(false);
   const [muteMenuOpen, setMuteMenuOpen] = useState<boolean>(false);
   const [manualActivePlucks, setManualActivePlucks] = useState<
@@ -256,8 +271,8 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
         setStageSize({
-          width: Math.max(320, width),
-          height: Math.max(240, height),
+          width: Math.max(300, width),
+          height: Math.max(140, height),
         });
       }
     });
@@ -295,13 +310,36 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
     [tuningId],
   );
 
-  const effectiveLayerFilter =
-    layerFilterId === 'all' || project.layers.some((l) => l.id === layerFilterId)
-      ? layerFilterId
-      : 'all';
+  const effectiveLayerId = project.layers.some((l) => l.id === selectedLayerId)
+    ? selectedLayerId
+    : project.layers.some((l) => l.id === activeLayerId)
+      ? activeLayerId
+      : (project.layers[0]?.id ?? '');
 
-  const effectiveAuditionLayerId =
-    effectiveLayerFilter !== 'all' ? effectiveLayerFilter : activeLayerId;
+  const effectiveAuditionLayerId = effectiveLayerId;
+
+  useEffect(() => {
+    setProjectViewMemory(project.id, 'guitar', {
+      tuningId,
+      capo,
+      fretCount,
+      userEditedFrets,
+      voicingMode,
+      selectedLayerId: effectiveLayerId,
+      showNoteLabels,
+      showUpcoming,
+    });
+  }, [
+    capo,
+    effectiveLayerId,
+    fretCount,
+    project.id,
+    showNoteLabels,
+    showUpcoming,
+    tuningId,
+    userEditedFrets,
+    voicingMode,
+  ]);
 
   const layerMap = useMemo(
     () => new Map(project.layers.map((l) => [l.id, l])),
@@ -346,7 +384,7 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
     for (const note of project.notes) {
       const layer = layerMap.get(note.layerId);
       if (!layer || layer.hidden || layer.muted) continue;
-      if (effectiveLayerFilter !== 'all' && layer.id !== effectiveLayerFilter) continue;
+      if (layer.id !== effectiveLayerId) continue;
       if (
         isBeatInHiddenSection(note.startBeat, project.sections, project.beatsPerBar) ||
         isBeatInDisabledSection(note.startBeat, project.sections, project.beatsPerBar)
@@ -378,7 +416,7 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
     project.sections,
     project.beatsPerBar,
     layerMap,
-    effectiveLayerFilter,
+    effectiveLayerId,
     segments,
   ]);
 
@@ -539,20 +577,25 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
 
         const span = frettedCount > 1 ? maxFretted - minFretted : 0;
         const maxOffset = frettedCount > 0 ? maxFretted - capo : 0;
-        const spanPenalty = span > 3 ? (span - 3) * 2000 : span * 1.5;
-        const nutDistance = maxOffset * 18 + frettedOffsetSum * 5 - openCount * 2.5;
+        const minOffset = frettedCount > 0 ? minFretted - capo : 0;
+        const spanPenalty = span > 3 ? (span - 3) * 4000 : span * 2;
+        const nutDistance =
+          maxOffset * 40 + minOffset * 16 + frettedOffsetSum * 4 - openCount * 6;
         return spanPenalty + nutDistance;
       };
 
-      // Phase A: Search sliding 4-fret windows starting from the nut (capo + 1 .. capo + 4)
+      // Phase A: Search First Position (capo .. capo + 4) first, then slide 4-fret windows upward only if notes cannot fit in First Position
       let bestFullChoices: Choice[] = [];
       let bestFullScore = Infinity;
       let bestMaxFretFound = Infinity;
 
-      const maxWindowStart = Math.max(capo + 1, fretCount - 3);
-      for (let wStart = capo + 1; wStart <= maxWindowStart; wStart++) {
-        // Once we have a full 4-fret solution whose highest fret is below wStart, no higher window can be nearer the nut
-        if (bestFullChoices.length > 0 && wStart > bestMaxFretFound) break;
+      const firstPosStart = capo + 1;
+      const maxWindowStart = Math.max(firstPosStart, fretCount - 3);
+      for (let wStart = firstPosStart; wStart <= maxWindowStart; wStart++) {
+        // Strictly prefer First Position if a valid placement exists there; otherwise stop once past the lowest reachable max fret
+        if (bestFullChoices.length > 0 && (wStart === firstPosStart + 1 || wStart > bestMaxFretFound)) {
+          break;
+        }
 
         const wEnd = wStart + 3;
         const windowOpts = playableItems.map((item) =>
@@ -756,6 +799,7 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
     ctx.textBaseline = 'middle';
     ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
 
+    const labelOffset = Math.min(13, Math.max(9, Math.round(neckTop * 0.45)));
     for (let f = 1; f <= fretCount; f++) {
       const x = fretLinesX[f];
       const cx = (fretLinesX[f - 1] + x) / 2;
@@ -768,13 +812,13 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
 
       const isMarker = SINGLE_INLAY_FRETS.has(f) || DOUBLE_INLAY_FRETS.has(f);
       ctx.fillStyle = isMarker ? '#FBBF24' : '#64748B';
-      ctx.fillText(String(f), cx, neckTop - 13);
-      ctx.fillText(String(f), cx, neckBottom + 13);
+      ctx.fillText(String(f), cx, neckTop - labelOffset);
+      ctx.fillText(String(f), cx, neckBottom + labelOffset);
     }
 
     // Open label
     ctx.fillStyle = capo === 0 ? '#CBD5E1' : '#64748B';
-    ctx.fillText('OPEN', nutX - openWidth / 2, neckTop - 13);
+    ctx.fillText('OPEN', nutX - openWidth / 2, neckTop - labelOffset);
 
     // Bone Nut
     ctx.fillStyle = '#E7DEC8';
@@ -1052,12 +1096,13 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
 
   const currentBar = Math.floor(activeSongBeat / project.beatsPerBar) + 1;
   const currentBeatInBar = Math.floor(activeSongBeat % project.beatsPerBar) + 1;
+  const selectedLayer = layerMap.get(effectiveLayerId);
 
   return (
     <main className="flex-1 min-h-0 flex flex-col bg-[#090C12] select-none overflow-hidden">
       {/* Compact Guitar Controls Bar */}
-      <div className="shrink-0 bg-[#131722] border-b border-white/[0.08] px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="shrink-0 bg-[#131722] border-b border-white/[0.08] px-2.5 sm:px-4 py-1.5 sm:py-2 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <div className="flex items-center gap-1.5 bg-[#0B0E14] border border-white/[0.08] rounded-lg px-2.5 h-8">
             <span className="text-[11px] font-medium text-slate-400">Pos</span>
             <span className="text-xs font-mono-tabular font-semibold text-amber-300">
@@ -1104,6 +1149,7 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
               value={fretCount}
               onChange={(e) => {
                 userEditedFretsRef.current = true;
+                setUserEditedFrets(true);
                 setFretCount(Number(e.target.value));
               }}
               aria-label="Number of frets"
@@ -1133,12 +1179,11 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
           <label className="flex items-center gap-1.5 bg-[#0B0E14] border border-white/[0.08] rounded-lg px-2 h-8 text-xs text-slate-200">
             <span className="text-[11px] text-slate-400">Layer</span>
             <select
-              value={effectiveLayerFilter}
-              onChange={(e) => setLayerFilterId(e.target.value)}
-              aria-label="Filter guitar notes by layer"
+              value={effectiveLayerId}
+              onChange={(e) => setSelectedLayerId(e.target.value)}
+              aria-label="Select single guitar layer"
               className="bg-transparent text-xs text-slate-100 focus:outline-none cursor-pointer max-w-[140px]"
             >
-              <option value="all" className="bg-[#131722]">All Active Layers</option>
               {project.layers.map((l) => (
                 <option key={l.id} value={l.id} className="bg-[#131722]">
                   {l.name}
@@ -1222,7 +1267,7 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
                         </span>
                       </div>
 
-                      <div className="max-h-[260px] overflow-y-auto studio-scroll p-1.5 space-y-1">
+                      <div className="max-h-[min(260px,50dvh)] overflow-y-auto studio-scroll p-1.5 space-y-1">
                         {playableSections.length === 0 ? (
                           <div className="px-2.5 py-3 text-xs text-slate-400 text-center">
                             No visible sections
@@ -1317,7 +1362,7 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
                     <div
                       role="menu"
                       aria-label="Layer mute controls"
-                      className="absolute right-0 top-full mt-1.5 w-72 rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl z-40 overflow-hidden"
+                      className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1.5 w-72 max-w-[calc(100vw-24px)] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl z-40 overflow-hidden"
                     >
                       <div className="px-3 py-2 border-b border-white/[0.08] bg-[#0E121B] flex items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold text-slate-200">
@@ -1341,7 +1386,7 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
                         )}
                       </div>
 
-                      <div className="max-h-[260px] overflow-y-auto studio-scroll p-1.5 space-y-1">
+                      <div className="max-h-[min(260px,50dvh)] overflow-y-auto studio-scroll p-1.5 space-y-1">
                         {project.layers.map((layer) => {
                           const isMuted = Boolean(layer.muted);
                           const isLocked = Boolean(layer.locked);
@@ -1431,8 +1476,8 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
       </div>
 
       {/* Live Chord & Fretboard Status Strip */}
-      <div className="shrink-0 bg-[#0E121B] border-b border-white/[0.07] px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="shrink-0 bg-[#0E121B] border-b border-white/[0.07] px-2.5 sm:px-4 py-1.5 sm:py-2 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="flex items-center gap-2">
             <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
               Chord / Sounding
@@ -1448,13 +1493,6 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
             </span>
           )}
         </div>
-
-        <span className="text-[11px] text-slate-400">
-          Click or drag across strings to strum · Auditions on{' '}
-          <strong className="text-slate-200 font-medium">
-            {layerMap.get(effectiveAuditionLayerId)?.name ?? 'Active Layer'}
-          </strong>
-        </span>
       </div>
 
       {/* Interactive Fretboard Stage */}
@@ -1474,10 +1512,24 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
             <div className="bg-[#131722]/90 border border-white/[0.1] rounded-xl px-4 py-2 text-xs text-slate-300 text-center">
               {totalPlayableBeats <= 0
                 ? 'All sections are skipped — unskip a section to view notes on the fretboard.'
-                : 'No notes in active layers yet. Add notes in Timeline or strum the strings below.'}
+                : selectedLayer?.hidden
+                  ? `Layer "${selectedLayer.name}" is hidden — unhide it or select another layer.`
+                  : selectedLayer?.muted
+                    ? `Layer "${selectedLayer.name}" is muted — unmute it in Mute Layers to view notes.`
+                    : `No notes in "${selectedLayer?.name ?? 'this layer'}" yet. Add notes in Timeline or strum the strings.`}
             </div>
           </div>
         )}
+      </div>
+
+      {/* Interactive Fretboard Hint Strip */}
+      <div className="shrink-0 bg-[#0E121B] border-t border-white/[0.07] px-2.5 sm:px-4 py-1.5 flex items-center justify-center sm:justify-start text-[11px] text-slate-400">
+        <span>
+          Click or drag strings to strum ·{' '}
+          <strong className="text-slate-200 font-medium">
+            {selectedLayer?.name ?? 'Layer'}
+          </strong>
+        </span>
       </div>
     </main>
   );

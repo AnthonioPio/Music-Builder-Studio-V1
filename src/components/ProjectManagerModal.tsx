@@ -5,6 +5,7 @@ import {
   SvgClear,
   SvgClose,
   SvgCopy,
+  SvgDownload,
   SvgExportWav,
   SvgFolder,
   SvgJson,
@@ -24,6 +25,7 @@ interface ProjectManagerModalProps {
   onDeleteProject: (id: string) => void;
   onOpenJson: () => void;
   onExportWav: () => void;
+  onExportMp3: () => void;
   isExporting?: boolean;
 }
 
@@ -40,6 +42,7 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
   onDeleteProject,
   onOpenJson,
   onExportWav,
+  onExportMp3,
   isExporting = false,
 }) => {
   const [newName, setNewName] = useState('');
@@ -83,7 +86,7 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
           <span className="text-[11px] font-medium text-slate-400">
             Active Project File &amp; Audio
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onOpenJson}
@@ -101,6 +104,16 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
             >
               <SvgExportWav className="w-4 h-4 text-emerald-400" />
               <span>Export WAV</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onExportMp3}
+              disabled={isExporting}
+              className="h-9 px-3 rounded-lg bg-[#1A202E] hover:bg-[#232B3E] border border-sky-500/35 text-sky-300 flex items-center gap-1.5 text-xs font-medium cursor-pointer transition-colors disabled:opacity-50"
+            >
+              <SvgDownload className="w-4 h-4 text-sky-400" />
+              <span>Download MP3</span>
             </button>
           </div>
         </div>

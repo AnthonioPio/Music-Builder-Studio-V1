@@ -37,6 +37,7 @@ import {
   saveAllProjects,
 } from './utils/projectStorage';
 import { appendLayerToToneGraph, syncToneGraphWithLayers } from './utils/toneGraph';
+import { getProjectViewMemory } from './utils/viewMemory';
 
 export default function App() {
   const [projects, setProjects] = useState<ProjectData[]>(() => loadSavedProjects());
@@ -60,13 +61,16 @@ export default function App() {
   const [rulerBeat, setRulerBeat] = useState(0);
   const [playheadBeat, setPlayheadBeat] = useState(0);
   const prePlayRulerBeatRef = useRef(0);
+  const [timelineFollowByProject, setTimelineFollowByProject] = useState<Record<string, boolean>>({});
+  const [sheetFollowByProject, setSheetFollowByProject] = useState<Record<string, boolean>>({});
 
   // Modals state
   const [jsonOpen, setJsonOpen] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
 
-  // WAV export state
+  // Audio export state (WAV / MP3)
+  const [exportFormat, setExportFormat] = useState<'wav' | 'mp3'>('wav');
   const [wavModalOpen, setWavModalOpen] = useState(false);
   const [wavStatus, setWavStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>('idle');
   const [wavProgress, setWavProgress] = useState(0);
@@ -564,6 +568,28 @@ export default function App() {
     [activeLayerId, project.layers, updateProject],
   );
 
+  const handleMoveLayer = useCallback(
+    (id: string, direction: 'up' | 'down') => {
+      updateProject((p) => {
+        const idx = p.layers.findIndex((l) => l.id === id);
+        if (idx === -1) return p;
+        const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+        if (targetIdx < 0 || targetIdx >= p.layers.length) return p;
+        const nextLayers = [...p.layers];
+        const [moved] = nextLayers.splice(idx, 1);
+        nextLayers.splice(targetIdx, 0, moved);
+        return {
+          ...p,
+          layers: nextLayers,
+          toneGraph: p.toneGraph
+            ? syncToneGraphWithLayers(p.toneGraph, nextLayers)
+            : p.toneGraph,
+        };
+      });
+    },
+    [updateProject],
+  );
+
   const handleAddSection = useCallback(
     (barFrom?: number, barTo?: number) => {
       const currentBar = Math.max(1, Math.floor(rulerBeat / project.beatsPerBar) + 1);
@@ -870,34 +896,45 @@ export default function App() {
     [],
   );
 
-  // WAV Export (pauses everything else!)
-  const handleExportWav = useCallback(async () => {
-    audioEngine.stopPlayback();
-    setIsPlaying(false);
-    setIsPaused(false);
-    setJsonOpen(false);
-    setProjectsOpen(false);
+  // Audio Export (WAV or MP3; pauses everything else!)
+  const handleExportAudio = useCallback(
+    async (format: 'wav' | 'mp3') => {
+      audioEngine.stopPlayback();
+      setIsPlaying(false);
+      setIsPaused(false);
+      setJsonOpen(false);
+      setProjectsOpen(false);
 
-    if (wavUrl) {
-      URL.revokeObjectURL(wavUrl);
-      setWavUrl(null);
-    }
+      if (wavUrl) {
+        URL.revokeObjectURL(wavUrl);
+        setWavUrl(null);
+      }
 
-    setWavError(null);
-    setWavProgress(5);
-    setWavStatus('rendering');
-    setWavModalOpen(true);
+      setExportFormat(format);
+      setWavError(null);
+      setWavProgress(5);
+      setWavStatus('rendering');
+      setWavModalOpen(true);
 
-    try {
-      const blob = await audioEngine.renderWav(project, (pct) => setWavProgress(pct));
-      const url = URL.createObjectURL(blob);
-      setWavUrl(url);
-      setWavStatus('done');
-    } catch (err) {
-      setWavError(err instanceof Error ? err.message : 'WAV export failed.');
-      setWavStatus('error');
-    }
-  }, [project, wavUrl]);
+      try {
+        const blob =
+          format === 'mp3'
+            ? await audioEngine.renderMp3(project, (pct) => setWavProgress(pct))
+            : await audioEngine.renderWav(project, (pct) => setWavProgress(pct));
+        const url = URL.createObjectURL(blob);
+        setWavUrl(url);
+        setWavStatus('done');
+      } catch (err) {
+        setWavError(
+          err instanceof Error
+            ? err.message
+            : `${format.toUpperCase()} export failed.`,
+        );
+        setWavStatus('error');
+      }
+    },
+    [project, wavUrl],
+  );
 
   const handleCloseWavModal = useCallback(() => {
     if (wavStatus === 'rendering') return;
@@ -990,7 +1027,7 @@ export default function App() {
     [activeProjectId, projects],
   );
 
-  const safeWavFileName = `${(project.name || 'song').toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}.wav`;
+  const safeExportFileName = `${(project.name || 'song').toLowerCase().replace(/[^a-z0-9_-]+/g, '_')}.${exportFormat}`;
 
   const activeTimelineHistory = timelineHistoryMap[project.id];
   const activeMixerHistory = mixerHistoryMap[project.id];
@@ -998,6 +1035,31 @@ export default function App() {
   const canRedoTimeline = (activeTimelineHistory?.future.length ?? 0) > 0;
   const canUndoMixer = (activeMixerHistory?.past.length ?? 0) > 0;
   const canRedoMixer = (activeMixerHistory?.future.length ?? 0) > 0;
+
+  const timelineFollowPlayhead =
+    timelineFollowByProject[project.id] ??
+    getProjectViewMemory(project.id).timeline?.followPlayhead ??
+    true;
+  const sheetFollowCurrentNote =
+    sheetFollowByProject[project.id] ??
+    getProjectViewMemory(project.id).sheet?.followCurrentNote ??
+    true;
+
+  const handleToggleTimelineFollow = useCallback(() => {
+    setTimelineFollowByProject((prev) => {
+      const curr =
+        prev[project.id] ?? getProjectViewMemory(project.id).timeline?.followPlayhead ?? true;
+      return { ...prev, [project.id]: !curr };
+    });
+  }, [project.id]);
+
+  const handleToggleSheetFollow = useCallback(() => {
+    setSheetFollowByProject((prev) => {
+      const curr =
+        prev[project.id] ?? getProjectViewMemory(project.id).sheet?.followCurrentNote ?? true;
+      return { ...prev, [project.id]: !curr };
+    });
+  }, [project.id]);
 
   return (
     <div className="h-dvh w-screen overflow-hidden flex flex-col bg-[#0B0E14] text-slate-100">
@@ -1012,6 +1074,11 @@ export default function App() {
         onReturn={handleReturn}
         loopEnabled={loopEnabled}
         onToggleLoop={handleToggleLoop}
+        showFollowControl={viewMode === 'timeline' || viewMode === 'sheet'}
+        followEnabled={viewMode === 'sheet' ? sheetFollowCurrentNote : timelineFollowPlayhead}
+        onToggleFollow={
+          viewMode === 'sheet' ? handleToggleSheetFollow : handleToggleTimelineFollow
+        }
         bars={project.bars}
         onChangeBars={(bars) => updateProject((p) => ({ ...p, bars }))}
         bpm={project.bpm}
@@ -1025,6 +1092,8 @@ export default function App() {
 
       {viewMode === 'timeline' && (
         <TimelineView
+          key={project.id}
+          projectId={project.id}
           bars={project.bars}
           bpm={project.bpm}
           beatsPerBar={project.beatsPerBar}
@@ -1052,11 +1121,15 @@ export default function App() {
           onAuditionNote={handleAuditionNote}
           onTogglePlayStop={handleTogglePlayStop}
           onTimeScaleProject={handleTimeScaleProject}
+          followPlayhead={timelineFollowPlayhead}
+          onToggleFollowPlayhead={handleToggleTimelineFollow}
         />
       )}
 
       {viewMode === 'layers' && (
         <LayersSectionsView
+          key={project.id}
+          projectId={project.id}
           bars={project.bars}
           beatsPerBar={project.beatsPerBar}
           notes={project.notes}
@@ -1065,6 +1138,7 @@ export default function App() {
           onSelectActiveLayer={setActiveLayerId}
           onAddLayer={handleAddLayer}
           onUpdateLayer={handleUpdateLayer}
+          onMoveLayer={handleMoveLayer}
           onCopyLayer={handleCopyLayer}
           onDeleteLayer={handleDeleteLayer}
           sections={project.sections}
@@ -1085,6 +1159,7 @@ export default function App() {
 
       {viewMode === 'sheet' && (
         <MusicSheetView
+          key={project.id}
           project={project}
           activeLayerId={activeLayerId}
           onChangeNotes={handleChangeNotes}
@@ -1094,11 +1169,14 @@ export default function App() {
           isPlaying={isPlaying}
           onSetRulerBeat={handleSetRulerBeat}
           onAuditionNote={handleAuditionNote}
+          followCurrentNote={sheetFollowCurrentNote}
+          onToggleFollowCurrentNote={handleToggleSheetFollow}
         />
       )}
 
       {viewMode === 'mixer' && (
         <ToneMixerView
+          key={project.id}
           project={project}
           onChangeToneGraph={handleChangeToneGraph}
           onRecordHistory={handleRecordMixerHistory}
@@ -1118,6 +1196,7 @@ export default function App() {
 
       {viewMode === 'volume' && (
         <VolumeMixerView
+          key={project.id}
           project={project}
           activeLayerId={activeLayerId}
           rulerBeat={rulerBeat}
@@ -1140,6 +1219,7 @@ export default function App() {
 
       {viewMode === 'piano' && (
         <PianoView
+          key={project.id}
           project={project}
           activeLayerId={activeLayerId}
           rulerBeat={rulerBeat}
@@ -1154,6 +1234,7 @@ export default function App() {
 
       {viewMode === 'guitar' && (
         <GuitarView
+          key={project.id}
           project={project}
           activeLayerId={activeLayerId}
           rulerBeat={rulerBeat}
@@ -1189,17 +1270,19 @@ export default function App() {
           setProjectsOpen(false);
           setJsonOpen(true);
         }}
-        onExportWav={() => void handleExportWav()}
+        onExportWav={() => void handleExportAudio('wav')}
+        onExportMp3={() => void handleExportAudio('mp3')}
         isExporting={wavStatus === 'rendering'}
       />
 
       <WavExportModal
         isOpen={wavModalOpen}
+        format={exportFormat}
         progress={wavProgress}
         status={wavStatus}
         errorMessage={wavError}
         downloadUrl={wavUrl}
-        fileName={safeWavFileName}
+        fileName={safeExportFileName}
         activeLayerNames={project.layers.filter((l) => !l.muted && !l.hidden).map((l) => l.name)}
         onClose={handleCloseWavModal}
       />

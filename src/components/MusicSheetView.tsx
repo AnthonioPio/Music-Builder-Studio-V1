@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   darkenHexColor,
   isNoteLocked,
@@ -13,13 +13,13 @@ import {
   NoteDurationValue,
 } from '../utils/musicNotation';
 import { exportSvgSheetsToPdf } from '../utils/pdfExporter';
+import { getProjectViewMemory, setProjectViewMemory } from '../utils/viewMemory';
 import {
   SvgChevronDown,
   SvgClear,
   SvgDownload,
   SvgDraw,
   SvgErase,
-  SvgFollowPlayhead,
   SvgLock,
   SvgMute,
   SvgSelect,
@@ -43,6 +43,8 @@ interface MusicSheetViewProps {
   isPlaying: boolean;
   onSetRulerBeat: (beat: number) => void;
   onAuditionNote: (midi: number, layerId?: string) => void;
+  followCurrentNote: boolean;
+  onToggleFollowCurrentNote: () => void;
 }
 
 const DURATION_OPTIONS: Array<{ val: NoteDurationValue; label: string; title: string }> = [
@@ -64,28 +66,101 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
   isPlaying,
   onSetRulerBeat,
   onAuditionNote,
+  followCurrentNote,
+  onToggleFollowCurrentNote,
 }) => {
+  const savedMemory = useMemo(() => getProjectViewMemory(project.id).sheet, [project.id]);
   const scrollWrapRef = useRef<HTMLDivElement | null>(null);
+  const scrollTopRef = useRef<number>(savedMemory?.scrollTop ?? 0);
+  const restoredScrollRef = useRef<boolean>(false);
   const pdfExportWrapRef = useRef<HTMLDivElement | null>(null);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
   const layersMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [containerWidth, setContainerWidth] = useState<number>(960);
-  const [defaultClefMode, setDefaultClefMode] = useState<ClefMode>('grand');
-  const [layerClefOverrides, setLayerClefOverrides] = useState<Record<string, ClefMode | 'inherit'>>({});
-  const [keyFifths, setKeyFifths] = useState<number>(0);
-  const [selectedSheetLayerId, setSelectedSheetLayerId] = useState<string>('all');
-  const [paperTheme, setPaperTheme] = useState<'paper' | 'dark'>('paper');
-  const [tool, setTool] = useState<SheetTool>('insert');
-  const [insertDuration, setInsertDuration] = useState<NoteDurationValue>(1);
-  const [accidentalChoice, setAccidentalChoice] = useState<AccidentalChoice>('auto');
+  const [defaultClefMode, setDefaultClefMode] = useState<ClefMode>(
+    () => savedMemory?.defaultClefMode ?? 'grand',
+  );
+  const [layerClefOverrides, setLayerClefOverrides] = useState<Record<string, ClefMode | 'inherit'>>(
+    () => savedMemory?.layerClefOverrides ?? {},
+  );
+  const [keyFifths, setKeyFifths] = useState<number>(() => savedMemory?.keyFifths ?? 0);
+  const [selectedSheetLayerId, setSelectedSheetLayerId] = useState<string>(
+    () => savedMemory?.selectedSheetLayerId ?? 'all',
+  );
+  const [paperTheme, setPaperTheme] = useState<'paper' | 'dark'>(
+    () => savedMemory?.paperTheme ?? 'paper',
+  );
+  const [tool, setTool] = useState<SheetTool>(() => savedMemory?.tool ?? 'insert');
+  const [insertDuration, setInsertDuration] = useState<NoteDurationValue>(
+    () => savedMemory?.insertDuration ?? 1,
+  );
+  const [accidentalChoice, setAccidentalChoice] = useState<AccidentalChoice>(
+    () => savedMemory?.accidentalChoice ?? 'auto',
+  );
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
-  const [barsPerRowOverride, setBarsPerRowOverride] = useState<number | 'auto'>('auto');
-  const [followCurrentNote, setFollowCurrentNote] = useState<boolean>(true);
+  const [barsPerRowOverride, setBarsPerRowOverride] = useState<number | 'auto'>(
+    () => savedMemory?.barsPerRowOverride ?? 'auto',
+  );
   const [exportingAllPdf, setExportingAllPdf] = useState(false);
 
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [layersMenuOpen, setLayersMenuOpen] = useState(false);
+
+  const persistSheetMemory = useCallback(
+    (scrollTopVal: number) => {
+      setProjectViewMemory(project.id, 'sheet', {
+        scrollTop: scrollTopVal,
+        defaultClefMode,
+        layerClefOverrides,
+        keyFifths,
+        selectedSheetLayerId,
+        paperTheme,
+        tool,
+        insertDuration,
+        accidentalChoice,
+        barsPerRowOverride,
+        followCurrentNote,
+      });
+    },
+    [
+      accidentalChoice,
+      barsPerRowOverride,
+      defaultClefMode,
+      followCurrentNote,
+      insertDuration,
+      keyFifths,
+      layerClefOverrides,
+      paperTheme,
+      project.id,
+      selectedSheetLayerId,
+      tool,
+    ],
+  );
+
+  useLayoutEffect(() => {
+    const targetTop = savedMemory?.scrollTop ?? 0;
+    const applyRestore = () => {
+      const el = scrollWrapRef.current;
+      if (el && targetTop > 0) {
+        el.scrollTop = targetTop;
+      }
+      restoredScrollRef.current = true;
+    };
+    applyRestore();
+    const raf = requestAnimationFrame(applyRestore);
+    return () => cancelAnimationFrame(raf);
+  }, [savedMemory]);
+
+  useEffect(() => {
+    persistSheetMemory(scrollTopRef.current);
+  }, [persistSheetMemory]);
+
+  useEffect(() => {
+    return () => {
+      persistSheetMemory(scrollTopRef.current);
+    };
+  }, [persistSheetMemory]);
 
   const totalBars = Math.max(1, Math.ceil(project.bars));
   const onScreenSvgWidth = Math.max(320, Math.min(1160, containerWidth - 28));
@@ -195,12 +270,12 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
         return;
       }
       if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'f') {
-        setFollowCurrentNote((v) => !v);
+        onToggleFollowCurrentNote();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [onToggleFollowCurrentNote]);
 
   // Smoothly follow the currently playing system & note in the score viewport
   const lastFollowSysKeyRef = useRef<string | null>(null);
@@ -350,7 +425,7 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
             </button>
 
             {toolsMenuOpen && (
-              <div className="absolute left-0 top-full mt-1.5 w-[310px] sm:w-[350px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-3 space-y-3 z-40">
+              <div className="absolute left-0 top-full mt-1.5 w-[310px] sm:w-[350px] max-w-[calc(100vw-24px)] max-h-[65dvh] overflow-y-auto studio-scroll rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-3 space-y-3 z-40">
                 {/* Mode */}
                 <div className="space-y-1.5">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
@@ -570,7 +645,7 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
             </button>
 
             {layersMenuOpen && (
-              <div className="absolute left-0 top-full mt-1.5 w-[290px] sm:w-[320px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl overflow-hidden z-40">
+              <div className="absolute left-0 top-full mt-1.5 w-[290px] sm:w-[320px] max-w-[calc(100vw-24px)] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl overflow-hidden z-40">
                 <div className="px-3 py-2 border-b border-white/[0.08] bg-[#0F131D] flex items-center justify-between gap-2">
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     Sheet Layers &amp; Mute
@@ -593,7 +668,7 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
                   )}
                 </div>
 
-                <div className="p-2 space-y-1.5 max-h-72 overflow-y-auto studio-scroll">
+                <div className="p-2 space-y-1.5 max-h-[min(288px,50dvh)] overflow-y-auto studio-scroll">
                   <button
                     type="button"
                     onClick={() => {
@@ -689,27 +764,8 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
           </div>
         </div>
 
-        {/* Right Actions: Follow Current Note + Export A4 PDF */}
+        {/* Right Action: Export A4 PDF */}
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setFollowCurrentNote((v) => !v)}
-            aria-pressed={followCurrentNote}
-            title={
-              followCurrentNote
-                ? 'Follow current playing note: On (F)'
-                : 'Follow current playing note: Off (F)'
-            }
-            className={`h-9 px-3 rounded-lg border text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-              followCurrentNote
-                ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
-                : 'bg-[#1A202E] hover:bg-[#232B3E] border-white/[0.08] text-slate-300 hover:text-white'
-            }`}
-          >
-            <SvgFollowPlayhead className="w-3.5 h-3.5 shrink-0" />
-            <span>Follow Note</span>
-          </button>
-
           <button
             type="button"
             onClick={() => void handleExportAllPdf()}
@@ -797,6 +853,12 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
       {/* Scrollable Container Rendering One Separate Sheet Per Layer */}
       <div
         ref={scrollWrapRef}
+        onScroll={(e) => {
+          if (!restoredScrollRef.current) return;
+          const top = e.currentTarget.scrollTop;
+          scrollTopRef.current = top;
+          persistSheetMemory(top);
+        }}
         className="flex-1 min-h-0 overflow-y-auto studio-scroll p-3 sm:p-5 space-y-6"
       >
         {sheetsToRender.length === 0 ? (
