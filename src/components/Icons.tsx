@@ -457,3 +457,15 @@ export const SvgSpeedControl: React.FC<IconProps> = ({ className = 'w-4 h-4' }) 
     <path d="M6 19h12" />
   </svg>
 );
+
+export const SvgChord: React.FC<IconProps> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    <line x1="11" y1="4" x2="11" y2="19" />
+    <ellipse cx="8" cy="19" rx="3" ry="2" fill="currentColor" stroke="none" />
+    <ellipse cx="8" cy="13.5" rx="3" ry="2" fill="currentColor" stroke="none" />
+    <ellipse cx="8" cy="8" rx="3" ry="2" fill="currentColor" stroke="none" />
+    <path d="M16 7v6" />
+    <path d="M13 10h6" />
+  </svg>
+);
+

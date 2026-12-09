@@ -66,6 +66,7 @@ export default function App() {
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [rulerBeat, setRulerBeat] = useState(0);
   const [playheadBeat, setPlayheadBeat] = useState(0);
+  const [returnScrollNonce, setReturnScrollNonce] = useState(0);
   const prePlayRulerBeatRef = useRef(0);
   const [timelineFollowByProject, setTimelineFollowByProject] = useState<Record<string, boolean>>({});
   const [sheetFollowByProject, setSheetFollowByProject] = useState<Record<string, boolean>>({});
@@ -242,6 +243,7 @@ export default function App() {
     setIsPaused(false);
     setRulerBeat(targetBeat);
     setPlayheadBeat(targetBeat);
+    setReturnScrollNonce((n) => n + 1);
     if (isPlaying) {
       audioEngine.jumpPlaybackToBeat(targetBeat);
     }
@@ -1168,6 +1170,7 @@ export default function App() {
           onTimeScaleProject={handleTimeScaleProject}
           followPlayhead={timelineFollowPlayhead}
           onToggleFollowPlayhead={handleToggleTimelineFollow}
+          returnScrollNonce={returnScrollNonce}
         />
       )}
 

@@ -3,6 +3,7 @@ import type { IsolationRange, Layer, SelectSubMode, TimelineTool } from '../type
 import {
   SvgAddSelection,
   SvgChevronDown,
+  SvgChord,
   SvgClear,
   SvgCopy,
   SvgDeleteColumn,
@@ -32,6 +33,7 @@ interface TimelineFloatingToolbarProps {
   onChangeSelectSubMode: (mode: SelectSubMode) => void;
   columnSelectMode: boolean;
   onToggleColumnSelectMode: (next?: boolean) => void;
+  selectedColRange: { startBeat: number; endBeat: number } | null;
   onSelectAll: () => void;
   onSelectColumnAtRuler: (mode?: SelectSubMode) => void;
   onSelectBeforeRuler: (mode?: SelectSubMode) => void;
@@ -57,6 +59,7 @@ interface TimelineFloatingToolbarProps {
   activeLayerId: string;
   onCopySelectedToLayer: (targetLayerId: string) => void;
   onTransposeOctave: (octaveDelta: -1 | 1) => void;
+  onMoveSelectedByBar: (barDelta: -1 | 1) => void;
   onDeleteSelected: () => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -102,6 +105,7 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
   onChangeSelectSubMode,
   columnSelectMode,
   onToggleColumnSelectMode,
+  selectedColRange,
   onSelectAll,
   onSelectColumnAtRuler,
   onSelectBeforeRuler,
@@ -127,6 +131,7 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
   activeLayerId,
   onCopySelectedToLayer,
   onTransposeOctave,
+  onMoveSelectedByBar,
   onDeleteSelected,
   onUndo,
   onRedo,
@@ -137,7 +142,7 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
 }) => {
   const [openMenu, setOpenMenu] = useState<ToolbarMenuId | null>(null);
   const [menuPos, setMenuPos] = useState<FixedMenuPos | null>(null);
-  const [lastEditTool, setLastEditTool] = useState<'draw' | 'move' | 'erase'>('draw');
+  const [lastEditTool, setLastEditTool] = useState<'draw' | 'chord' | 'move' | 'erase'>('draw');
 
   const editBtnRef = useRef<HTMLButtonElement | null>(null);
   const selectBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -146,7 +151,12 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (activeTool === 'draw' || activeTool === 'move' || activeTool === 'erase') {
+    if (
+      activeTool === 'draw' ||
+      activeTool === 'chord' ||
+      activeTool === 'move' ||
+      activeTool === 'erase'
+    ) {
       setLastEditTool(activeTool);
     }
   }, [activeTool]);
@@ -211,9 +221,17 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
   const resolveModeFromEvent = (e: React.MouseEvent): SelectSubMode =>
     e.altKey ? 'subtract' : e.shiftKey ? 'add' : selectSubMode;
 
-  const isEditActive = activeTool === 'draw' || activeTool === 'move' || activeTool === 'erase';
+  const isMultiColumnActive = columnSelectMode || selectedColRange !== null;
+
+  const isEditActive =
+    activeTool === 'draw' ||
+    activeTool === 'chord' ||
+    activeTool === 'move' ||
+    activeTool === 'erase';
   const currentEditIcon =
-    lastEditTool === 'move' ? (
+    lastEditTool === 'chord' ? (
+      <SvgChord className="w-4 h-4 shrink-0" />
+    ) : lastEditTool === 'move' ? (
       <SvgMove className="w-4 h-4 shrink-0" />
     ) : lastEditTool === 'erase' ? (
       <SvgErase className="w-4 h-4 shrink-0" />
@@ -221,7 +239,13 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
       <SvgDraw className="w-4 h-4 shrink-0" />
     );
   const currentEditLabel =
-    lastEditTool === 'move' ? 'Move' : lastEditTool === 'erase' ? 'Erase' : 'Write';
+    lastEditTool === 'chord'
+      ? 'Chord'
+      : lastEditTool === 'move'
+        ? 'Move'
+        : lastEditTool === 'erase'
+          ? 'Erase'
+          : 'Write';
 
   const isSelectActive = activeTool === 'select';
   const isPanActive = activeTool === 'pan';
@@ -472,6 +496,26 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
               <span>Write (Draw)</span>
             </span>
             <span className="text-[10px] font-mono-tabular text-slate-400">D</span>
+          </button>
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onChangeTool('chord');
+              setOpenMenu(null);
+            }}
+            className={`w-full px-2.5 py-2 rounded-lg text-left text-xs flex items-center justify-between cursor-pointer ${
+              activeTool === 'chord'
+                ? 'bg-amber-500/20 text-amber-200 font-semibold'
+                : 'text-slate-200 hover:bg-white/[0.06]'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <SvgChord className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Write Chord</span>
+            </span>
+            <span className="text-[10px] font-mono-tabular text-slate-400">C</span>
           </button>
 
           <button
@@ -780,6 +824,31 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
                   <span className="text-[10px] text-slate-400">↑</span>
                 </button>
               </div>
+              <div className="px-2 pt-1 text-[10px] font-semibold text-slate-400">
+                Move Selected by Bar
+              </div>
+              <div className="grid grid-cols-2 gap-1 px-1">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => onMoveSelectedByBar(-1)}
+                  title="Move 1 Bar Earlier (Shift+ArrowLeft)"
+                  className="h-8 px-2 rounded-lg bg-[#0B0E14] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono-tabular text-slate-200 flex items-center justify-between cursor-pointer"
+                >
+                  <span>-1 Bar</span>
+                  <span className="text-[10px] text-slate-400">←</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => onMoveSelectedByBar(1)}
+                  title="Move 1 Bar Later (Shift+ArrowRight)"
+                  className="h-8 px-2 rounded-lg bg-[#0B0E14] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono-tabular text-slate-200 flex items-center justify-between cursor-pointer"
+                >
+                  <span>+1 Bar</span>
+                  <span className="text-[10px] text-slate-400">→</span>
+                </button>
+              </div>
               <div className="pt-1 border-t border-white/[0.07] space-y-1">
                 <div className="px-2 py-0.5 text-[10px] font-semibold text-slate-400">
                   Copy Selected to Layer
@@ -987,6 +1056,26 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
               >
                 Set A to Ruler
               </button>
+              {isMultiColumnActive && (
+                <button
+                  type="button"
+                  disabled={!selectedColRange}
+                  onClick={() => {
+                    if (!selectedColRange) return;
+                    onUpdateIsolation({
+                      pointABeat: Number(selectedColRange.startBeat.toFixed(7)),
+                    });
+                  }}
+                  title={
+                    selectedColRange
+                      ? `Set Point A to selected column start (Beat ${Number(selectedColRange.startBeat.toFixed(4))})`
+                      : 'Select columns in Multi-Column Select mode first'
+                  }
+                  className="w-full h-7 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-sky-300 border border-sky-400/25 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                >
+                  Set A to Col Start
+                </button>
+              )}
             </div>
 
             <div className="space-y-1.5">
@@ -1012,8 +1101,59 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
               >
                 Set B to Ruler
               </button>
+              {isMultiColumnActive && (
+                <button
+                  type="button"
+                  disabled={!selectedColRange}
+                  onClick={() => {
+                    if (!selectedColRange) return;
+                    onUpdateIsolation({
+                      pointBBeat: Number(
+                        Math.max(0.0078125, selectedColRange.endBeat).toFixed(7),
+                      ),
+                    });
+                  }}
+                  title={
+                    selectedColRange
+                      ? `Set Point B to selected column end (Beat ${Number(selectedColRange.endBeat.toFixed(4))})`
+                      : 'Select columns in Multi-Column Select mode first'
+                  }
+                  className="w-full h-7 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-sky-300 border border-sky-400/25 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                >
+                  Set B to Col End
+                </button>
+              )}
             </div>
           </div>
+
+          {isMultiColumnActive && (
+            <div className="bg-[#0B0E14] rounded-xl p-2.5 border border-white/[0.07] space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-slate-400">Selected Columns</span>
+                <span className="font-mono-tabular text-sky-300">
+                  {selectedColRange
+                    ? `Beat ${Number(selectedColRange.startBeat.toFixed(4))} – ${Number(selectedColRange.endBeat.toFixed(4))}`
+                    : 'No column selected'}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={!selectedColRange}
+                onClick={() => {
+                  if (!selectedColRange) return;
+                  onUpdateIsolation({
+                    pointABeat: Number(selectedColRange.startBeat.toFixed(7)),
+                    pointBBeat: Number(
+                      Math.max(0.0078125, selectedColRange.endBeat).toFixed(7),
+                    ),
+                  });
+                }}
+                className="w-full h-8 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-xs font-medium text-sky-200 transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+              >
+                Set A – B to Selected Columns
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

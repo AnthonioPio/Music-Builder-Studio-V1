@@ -4,7 +4,7 @@ export type MixerSubView = 'volume' | 'tone' | 'speed';
 
 export type ViewMode = 'timeline' | 'layers' | 'sheet' | 'mixer' | 'instruments';
 
-export type TimelineTool = 'draw' | 'move' | 'erase' | 'select' | 'pan';
+export type TimelineTool = 'draw' | 'chord' | 'move' | 'erase' | 'select' | 'pan';
 
 export type SelectSubMode = 'replace' | 'add' | 'subtract';
 

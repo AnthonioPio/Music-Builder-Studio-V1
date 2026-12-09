@@ -21,6 +21,10 @@ export interface TimelineViewMemory {
   volumeCollapsed: boolean;
   volumeTab: 'layers' | 'section' | 'speed';
   volumeTool: 'select' | 'add' | 'pan' | 'zoom';
+  chordKeyRoot?: number;
+  chordScaleId?: string;
+  selectedChordId?: string | null;
+  chordInversion?: number;
 }
 
 export interface LayersSectionsViewMemory {

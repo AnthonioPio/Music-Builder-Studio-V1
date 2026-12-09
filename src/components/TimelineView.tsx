@@ -24,6 +24,7 @@ import type {
   SpeedPoint,
   TimelineTool,
 } from '../types/music';
+import { getChordsForKeyAndScale, resolveChordMidis } from '../utils/chords';
 import { makeId } from '../utils/projectStorage';
 import { getProjectViewMemory, setProjectViewMemory } from '../utils/viewMemory';
 import {
@@ -90,6 +91,7 @@ interface TimelineViewProps {
   ) => void;
   followPlayhead: boolean;
   onToggleFollowPlayhead: () => void;
+  returnScrollNonce?: number;
 }
 
 const RULER_HEIGHT = 48;
@@ -153,6 +155,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   onTimeScaleProject,
   followPlayhead,
   onToggleFollowPlayhead,
+  returnScrollNonce = 0,
 }) => {
   const savedMemory = useMemo(() => getProjectViewMemory(projectId).timeline, [projectId]);
 
@@ -217,6 +220,63 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const [deleteColEnd, setDeleteColEnd] = useState<number>(0.25);
   const [deleteColActiveLayerOnly, setDeleteColActiveLayerOnly] = useState<boolean>(false);
 
+  const [chordKeyRoot, setChordKeyRoot] = useState<number>(
+    () => savedMemory?.chordKeyRoot ?? 0,
+  );
+  const [chordScaleId, setChordScaleId] = useState<string>(
+    () => savedMemory?.chordScaleId ?? 'major',
+  );
+  const [chordInversion, setChordInversion] = useState<number>(
+    () => savedMemory?.chordInversion ?? 0,
+  );
+  const [selectedChordId, setSelectedChordId] = useState<string | null>(() =>
+    savedMemory?.selectedChordId !== undefined ? savedMemory.selectedChordId : 'deg0-maj',
+  );
+
+  const availableChords = useMemo(
+    () => getChordsForKeyAndScale(chordKeyRoot, chordScaleId),
+    [chordKeyRoot, chordScaleId],
+  );
+  const selectedChord = useMemo(
+    () => availableChords.find((c) => c.id === selectedChordId) ?? null,
+    [availableChords, selectedChordId],
+  );
+
+  const handleChangeChordKeyRoot = useCallback(
+    (nextRoot: number) => {
+      setChordKeyRoot(nextRoot);
+      const nextChords = getChordsForKeyAndScale(nextRoot, chordScaleId);
+      setSelectedChordId((prev) => {
+        if (prev === null) return null;
+        return nextChords.some((c) => c.id === prev) ? prev : (nextChords[0]?.id ?? null);
+      });
+    },
+    [chordScaleId],
+  );
+
+  const handleChangeChordScaleId = useCallback(
+    (nextScaleId: string) => {
+      setChordScaleId(nextScaleId);
+      const nextChords = getChordsForKeyAndScale(chordKeyRoot, nextScaleId);
+      setSelectedChordId((prev) => {
+        if (prev === null) return null;
+        return nextChords.some((c) => c.id === prev) ? prev : (nextChords[0]?.id ?? null);
+      });
+    },
+    [chordKeyRoot],
+  );
+
+  const handleChangeTool = useCallback(
+    (nextTool: TimelineTool) => {
+      setActiveTool(nextTool);
+      if (nextTool === 'chord') {
+        setInspectorOpen(true);
+        setSelectedChordId((prev) => prev ?? (availableChords[0]?.id ?? null));
+      }
+    },
+    [availableChords],
+  );
+
   const [hoverCell, setHoverCell] = useState<{ midi: number | null; beat: number | null }>({
     midi: null,
     beat: null,
@@ -257,10 +317,17 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       volumeCollapsed: volumeViewState.collapsed,
       volumeTab: volumeViewState.activeTab,
       volumeTool: volumeViewState.tool,
+      chordKeyRoot,
+      chordScaleId,
+      selectedChordId,
+      chordInversion,
     });
   }, [
     activeTool,
     beatWidth,
+    chordInversion,
+    chordKeyRoot,
+    chordScaleId,
     columnSelectMode,
     followPlayhead,
     inspectorOpen,
@@ -268,6 +335,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     scrollX,
     scrollY,
     selectSubMode,
+    selectedChordId,
     selectedColRange,
     snapStep,
     volumeViewState,
@@ -439,6 +507,54 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       return Math.max(0, Math.min(totalBeats - snapStep, Number(snapped.toFixed(7))));
     },
     [snapStep, totalBeats],
+  );
+
+  const hoverChordPreview = useMemo(() => {
+    if (
+      activeTool !== 'chord' ||
+      !selectedChord ||
+      hoverCell.beat === null ||
+      hoverCell.midi === null ||
+      marquee ||
+      colMarquee
+    ) {
+      return null;
+    }
+    const startBeat = snapBeat(hoverCell.beat);
+    const duration = snapStep < 0.25 ? snapStep : Math.max(snapStep, 1);
+    const midis = resolveChordMidis(selectedChord, hoverCell.midi, chordInversion);
+    if (midis.length === 0) return null;
+    const currLayer = layerMap.get(activeLayerId);
+    const locked =
+      Boolean(currLayer?.locked) ||
+      isBeatInLockedSection(startBeat, sections, beatsPerBar);
+    return {
+      label: selectedChord.name,
+      startBeat,
+      duration,
+      midis,
+      locked,
+      color: normalizeHexColor(currLayer?.color ?? '#F59E0B'),
+    };
+  }, [
+    activeLayerId,
+    activeTool,
+    beatsPerBar,
+    chordInversion,
+    colMarquee,
+    hoverCell.beat,
+    hoverCell.midi,
+    layerMap,
+    marquee,
+    sections,
+    selectedChord,
+    snapBeat,
+    snapStep,
+  ]);
+
+  const hoverChordMidiSet = useMemo(
+    () => new Set(hoverChordPreview?.midis ?? []),
+    [hoverChordPreview],
   );
 
   const handleZoom = useCallback(
@@ -873,6 +989,55 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     [beatsPerBar, layerMap, notes, onAuditionNote, onChangeNotes, sections, selectedIds],
   );
 
+  const handleMoveSelectedByBar = useCallback(
+    (barDelta: -1 | 1) => {
+      if (selectedIds.size === 0) return;
+      const movableNotes = notes.filter(
+        (n) =>
+          selectedIds.has(n.id) &&
+          !isNoteLocked(n, layerMap, sections, beatsPerBar),
+      );
+      if (movableNotes.length === 0) return;
+
+      const deltaBeats = barDelta * beatsPerBar;
+      const minStart = Math.min(...movableNotes.map((n) => n.startBeat));
+      const maxStart = Math.max(...movableNotes.map((n) => n.startBeat));
+      const effectiveDelta = Math.max(
+        -minStart,
+        Math.min(totalBeats - MIN_BEAT_STEP - maxStart, deltaBeats),
+      );
+      if (Math.abs(effectiveDelta) < 1e-6) return;
+
+      onChangeNotes((prev) =>
+        prev.map((n) => {
+          if (!selectedIds.has(n.id)) return n;
+          if (isNoteLocked(n, layerMap, sections, beatsPerBar)) return n;
+          return {
+            ...n,
+            startBeat: Math.max(
+              0,
+              Math.min(totalBeats - MIN_BEAT_STEP, Number((n.startBeat + effectiveDelta).toFixed(7))),
+            ),
+          };
+        }),
+      );
+
+      setSelectedColRange((prev) => {
+        if (!prev) return null;
+        return {
+          startBeat: Math.max(0, Math.min(totalBeats, Number((prev.startBeat + effectiveDelta).toFixed(7)))),
+          endBeat: Math.max(0, Math.min(totalBeats, Number((prev.endBeat + effectiveDelta).toFixed(7)))),
+        };
+      });
+
+      const firstMoved = movableNotes[0];
+      if (firstMoved) {
+        onAuditionNote(firstMoved.midi, firstMoved.layerId);
+      }
+    },
+    [beatsPerBar, layerMap, notes, onAuditionNote, onChangeNotes, sections, selectedIds, totalBeats],
+  );
+
   const handleCopySelectedToLayer = useCallback(
     (targetLayerId: string) => {
       if (selectedIds.size === 0) return;
@@ -984,14 +1149,25 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           handleTransposeOctave(-1);
           return;
         }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          handleMoveSelectedByBar(-1);
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleMoveSelectedByBar(1);
+          return;
+        }
       }
 
       if (!mod && !e.altKey) {
-        if (key === 'd') setActiveTool('draw');
-        else if (key === 'm') setActiveTool('move');
-        else if (key === 'e') setActiveTool('erase');
-        else if (key === 's') setActiveTool('select');
-        else if (key === 'h') setActiveTool('pan');
+        if (key === 'd') handleChangeTool('draw');
+        else if (key === 'c') handleChangeTool('chord');
+        else if (key === 'm') handleChangeTool('move');
+        else if (key === 'e') handleChangeTool('erase');
+        else if (key === 's') handleChangeTool('select');
+        else if (key === 'h') handleChangeTool('pan');
         else if (key === 'f') onToggleFollowPlayhead();
         else if (key === '=' || key === '+') handleZoom(1.25);
         else if (key === '-') handleZoom(0.8);
@@ -1001,8 +1177,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    handleChangeTool,
     handleCopy,
     handleDeleteSelected,
+    handleMoveSelectedByBar,
     handlePaste,
     handleSelectAll,
     handleTransposeOctave,
@@ -1259,7 +1437,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const y = r * ROW_HEIGHT - scrollY;
       const pc = ((midi % 12) + 12) % 12;
       const playedColor = playingKeyColors.get(midi);
-      const isHovered = hoverCell.midi === midi;
+      const isHovered =
+        hoverChordMidiSet.size > 0 ? hoverChordMidiSet.has(midi) : hoverCell.midi === midi;
       const isC = pc === 0;
 
       const hasUpperBlack = pc !== 4 && pc !== 11; // E & B meet F & C directly
@@ -1320,7 +1499,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
       const y = r * ROW_HEIGHT - scrollY;
       const playedColor = playingKeyColors.get(midi);
-      const isHovered = hoverCell.midi === midi;
+      const isHovered =
+        hoverChordMidiSet.size > 0 ? hoverChordMidiSet.has(midi) : hoverCell.midi === midi;
       const keyTop = y + 1.5;
       const keyH = ROW_HEIGHT - 3;
 
@@ -1394,7 +1574,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     ctx.moveTo(labelWidth - 0.5, 0);
     ctx.lineTo(labelWidth - 0.5, height);
     ctx.stroke();
-  }, [hoverCell.midi, isMobile, labelWidth, noteViewportHeight, playingKeyColors, scrollY]);
+  }, [hoverCell.midi, hoverChordMidiSet, isMobile, labelWidth, noteViewportHeight, playingKeyColors, scrollY]);
 
   // Draw Main Note Graph Canvas
   useEffect(() => {
@@ -1661,6 +1841,78 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       ctx.restore();
     }
 
+    // 5b. Write Chord Hover Preview
+    if (hoverChordPreview && !gridActionRef.current) {
+      const { label: chordLabel, startBeat, duration, midis, locked, color } = hoverChordPreview;
+      const rawW = duration * beatWidth;
+      const pw = Math.max(8, rawW - (rawW > 6 ? 1.5 : 0.5));
+      const px = startBeat * beatWidth - scrollX;
+      const ph = ROW_HEIGHT - 4;
+
+      if (px + pw >= 0 && px <= width) {
+        const previewColor = locked ? '#F43F5E' : color;
+        let topNoteY = Infinity;
+
+        ctx.save();
+        for (const m of midis) {
+          const row = MAX_MIDI - m;
+          if (row < startRow - 1 || row > endRow + 1) continue;
+          const py = row * ROW_HEIGHT - scrollY + 2;
+          if (py < topNoteY) topNoteY = py;
+
+          ctx.globalAlpha = 0.28;
+          ctx.fillStyle = previewColor;
+          ctx.beginPath();
+          ctx.roundRect(px, py, pw, ph, 4);
+          ctx.fill();
+
+          ctx.globalAlpha = 0.9;
+          ctx.strokeStyle = previewColor;
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.roundRect(px + 0.5, py + 0.5, Math.max(2, pw - 1), Math.max(2, ph - 1), 4);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          if (pw >= 28) {
+            ctx.globalAlpha = 0.95;
+            ctx.fillStyle = '#F8FAFC';
+            ctx.font = '700 10px "JetBrains Mono", monospace';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(midiToNoteName(m), px + 6, py + ph / 2 + 0.5);
+          }
+        }
+
+        const badgeText = locked ? `${chordLabel} (Locked)` : chordLabel;
+        ctx.font = '700 11px "JetBrains Mono", monospace';
+        const textW = ctx.measureText(badgeText).width;
+        const badgeW = textW + 12;
+        const badgeH = 18;
+        const highestNoteRow = MAX_MIDI - midis[midis.length - 1];
+        const highestY = highestNoteRow * ROW_HEIGHT - scrollY + 2;
+        const badgeY = Math.max(4, Math.min(height - badgeH - 4, highestY - badgeH - 4));
+        const badgeX = Math.max(4, Math.min(width - badgeW - 4, px));
+
+        ctx.globalAlpha = 0.92;
+        ctx.fillStyle = '#0B0E14';
+        ctx.beginPath();
+        ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 5);
+        ctx.fill();
+
+        ctx.strokeStyle = previewColor;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(badgeX + 0.5, badgeY + 0.5, badgeW - 1, badgeH - 1, 5);
+        ctx.stroke();
+
+        ctx.fillStyle = locked ? '#FDA4AF' : '#FCD34D';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeText, badgeX + 6, badgeY + badgeH / 2 + 0.5);
+        ctx.restore();
+      }
+    }
+
     // 6. Selected Columns highlight & Marquee selection box
     const activeGridColBand = colMarquee ?? selectedColRange;
     if (activeGridColBand) {
@@ -1709,6 +1961,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     getNoteVisualRect,
     hoverCell.beat,
     hoverCell.midi,
+    hoverChordPreview,
     isPlaying,
     isolation,
     labelWidth,
@@ -1842,8 +2095,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const didDragMutateRef = useRef<boolean>(false);
 
   const gridActionRef = useRef<{
-    type: 'draw' | 'move' | 'resize' | 'erase' | 'select' | 'selectColumns' | 'pan';
+    type: 'draw' | 'chord' | 'move' | 'resize' | 'erase' | 'select' | 'selectColumns' | 'pan';
     noteId?: string;
+    noteIds?: string[];
     startBeat?: number;
     startMidi?: number;
     startX: number;
@@ -1878,6 +2132,18 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     followRefs.current.scrollX = targetX;
     setScrollX(targetX);
   }, [isPlaying, followPlayhead]);
+
+  // Follow the timeline ruler to its destination when Return is pressed while Follow is enabled
+  const lastReturnScrollNonceRef = useRef<number>(returnScrollNonce);
+  useEffect(() => {
+    if (returnScrollNonce === lastReturnScrollNonceRef.current) return;
+    lastReturnScrollNonceRef.current = returnScrollNonce;
+    if (!followPlayhead) return;
+    const { beatWidth: bw, maxScrollX: maxX } = followRefs.current;
+    const targetX = Math.max(0, Math.min(maxX, rulerBeat * bw - 1));
+    followRefs.current.scrollX = targetX;
+    setScrollX(targetX);
+  }, [returnScrollNonce, followPlayhead, rulerBeat]);
 
   // Keep the playhead ruler aligned flush with the right edge of the keys during playback
   useEffect(() => {
@@ -1995,6 +2261,57 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       gridActionRef.current = {
         type: 'draw',
         noteId: id,
+        startBeat,
+        startMidi: midi,
+        startX: x,
+        startY: y,
+        origScrollX: scrollX,
+        origScrollY: scrollY,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+      };
+      return;
+    }
+
+    if (activeTool === 'chord') {
+      if (!selectedChord) return;
+      const startBeat = snapBeat(rawBeat);
+      const currLayer = layerMap.get(activeLayerId);
+      if (currLayer?.locked || isBeatInLockedSection(startBeat, sections, beatsPerBar)) {
+        return;
+      }
+
+      const midis = resolveChordMidis(selectedChord, midi, chordInversion);
+      if (midis.length === 0) return;
+
+      const duration = snapStep < 0.25 ? snapStep : Math.max(snapStep, 1);
+      const newNotes: NoteItem[] = midis.map((m) => ({
+        id: makeId('n'),
+        midi: m,
+        startBeat,
+        duration,
+        velocity: 0.85,
+        layerId: activeLayerId,
+      }));
+      const createdIds = newNotes.map((n) => n.id);
+
+      preDragNotesRef.current = notes;
+      didDragMutateRef.current = true;
+      onChangeNotes((prev) => [...prev, ...newNotes], { recordHistory: false });
+
+      const selectableCreatedIds = newNotes
+        .filter((n) => isNoteSelectable(n, layerMap, sections, beatsPerBar))
+        .map((n) => n.id);
+      setSelectedIds(new Set(selectableCreatedIds));
+      setSelectedColRange(null);
+
+      for (const m of midis) {
+        onAuditionNote(m, activeLayerId);
+      }
+
+      gridActionRef.current = {
+        type: 'chord',
+        noteIds: createdIds,
         startBeat,
         startMidi: midi,
         startX: x,
@@ -2198,6 +2515,17 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const dur = Math.max(snapStep, Number((endBeat - action.startBeat).toFixed(7)));
       onChangeNotes(
         (prev) => prev.map((n) => (n.id === action.noteId ? { ...n, duration: dur } : n)),
+        { recordHistory: false },
+      );
+      return;
+    }
+
+    if (action.type === 'chord' && action.noteIds && action.startBeat !== undefined) {
+      const endBeat = Math.max(action.startBeat + snapStep, Math.round(rawBeat / snapStep) * snapStep);
+      const dur = Math.max(snapStep, Number((endBeat - action.startBeat).toFixed(7)));
+      const idSet = new Set(action.noteIds);
+      onChangeNotes(
+        (prev) => prev.map((n) => (idSet.has(n.id) ? { ...n, duration: dur } : n)),
         { recordHistory: false },
       );
       return;
@@ -2611,13 +2939,14 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           <div className="flex flex-wrap items-center justify-end gap-1.5 ml-auto max-w-full">
             <TimelineFloatingToolbar
               activeTool={activeTool}
-              onChangeTool={setActiveTool}
+              onChangeTool={handleChangeTool}
               selectSubMode={selectSubMode}
               onChangeSelectSubMode={setSelectSubMode}
               columnSelectMode={columnSelectMode}
               onToggleColumnSelectMode={(next) =>
                 setColumnSelectMode((prev) => (next !== undefined ? next : !prev))
               }
+              selectedColRange={selectedColRange}
               onSelectAll={handleSelectAll}
               onSelectColumnAtRuler={handleSelectColumnAtRuler}
               onSelectBeforeRuler={handleSelectBeforeRuler}
@@ -2646,6 +2975,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               activeLayerId={activeLayerId}
               onCopySelectedToLayer={handleCopySelectedToLayer}
               onTransposeOctave={handleTransposeOctave}
+              onMoveSelectedByBar={handleMoveSelectedByBar}
               onDeleteSelected={handleDeleteSelected}
               onUndo={onUndo}
               onRedo={onRedo}
@@ -2781,14 +3111,29 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       <TimelineInspector
         isOpen={inspectorOpen}
         onClose={() => setInspectorOpen(false)}
+        activeTool={activeTool}
         selectedNotes={selectedNotes}
         onUpdateSelectedNotes={handleUpdateSelectedNotes}
         onTransposeOctave={handleTransposeOctave}
+        onMoveSelectedByBar={handleMoveSelectedByBar}
         onDeleteSelectedNotes={handleDeleteSelected}
         layers={layers}
         sections={sections}
         bars={bars}
         beatsPerBar={beatsPerBar}
+        chordKeyRoot={chordKeyRoot}
+        onChangeChordKeyRoot={handleChangeChordKeyRoot}
+        chordScaleId={chordScaleId}
+        onChangeChordScaleId={handleChangeChordScaleId}
+        selectedChordId={selectedChordId}
+        onSelectChordId={setSelectedChordId}
+        chordInversion={chordInversion}
+        onChangeChordInversion={setChordInversion}
+        onAuditionChord={(midis) => {
+          for (const m of midis) {
+            onAuditionNote(m, activeLayerId);
+          }
+        }}
       />
 
       <TimelineTimeScaleModal
