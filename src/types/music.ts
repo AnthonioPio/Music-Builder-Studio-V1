@@ -80,6 +80,7 @@ export interface Layer {
   effectEnabled: boolean;
   effectParams: LayerEffectsMap;
   volume: number;
+  pan?: number;
   volumeEnvelope?: LayerVolumePoint[];
   muted: boolean;
   hidden: boolean;

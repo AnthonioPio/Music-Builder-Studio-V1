@@ -198,7 +198,17 @@ export class StudioAudioEngine {
   private scheduledNoteIds = new Set<string>();
 
   private activeSessionMaster: GainNode | null = null;
-  private activeLayerNodes = new Map<string, { gain: GainNode; effect: EffectChainResult }>();
+  private activeLayerNodes = new Map<
+    string,
+    { gain: GainNode; panner: StereoPannerNode; effect: EffectChainResult }
+  >();
+  private activeGraphLayerControls = new Map<
+    string,
+    Array<{ gain: GainNode; panner: StereoPannerNode; nodeEnabled: boolean }>
+  >();
+  private masterAnalysers: { left: AnalyserNode; right: AnalyserNode } | null = null;
+  private layerAnalysers = new Map<string, AnalyserNode>();
+  private meterScratchBuffer: Float32Array<ArrayBuffer> | null = null;
   private activeGraphCleanups: Array<() => void> = [];
   private activeLayerInputs = new Map<string, AudioNode>();
   private lastLiveRoutingSignature = '';
@@ -215,8 +225,6 @@ export class StudioAudioEngine {
       toneGraph: project.toneGraph ?? null,
       layers: project.layers.map((l) => ({
         id: l.id,
-        muted: l.muted,
-        volume: l.volume,
         effectId: l.effectId,
         effectEnabled: l.effectEnabled,
         customEffectId: l.customEffectId ?? null,
@@ -332,13 +340,26 @@ export class StudioAudioEngine {
 
     if (this.activeSessionMaster && this.ctx) {
       const effectiveMaster = project.masterMuted ? 0 : project.masterVolume;
-      this.activeSessionMaster.gain.setTargetAtTime(effectiveMaster, this.ctx.currentTime, 0.02);
+      this.activeSessionMaster.gain.setTargetAtTime(effectiveMaster, this.ctx.currentTime, 0.015);
     }
     for (const layer of project.layers) {
-      const node = this.activeLayerNodes.get(layer.id);
-      if (node && this.ctx) {
-        const targetGain = layer.muted ? 0 : layer.volume;
-        node.gain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.02);
+      const targetGain = layer.muted ? 0 : layer.volume;
+      const targetPan = Math.max(-1, Math.min(1, layer.pan ?? 0));
+      const directNode = this.activeLayerNodes.get(layer.id);
+      if (directNode && this.ctx) {
+        directNode.gain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.015);
+        directNode.panner.pan.setTargetAtTime(targetPan, this.ctx.currentTime, 0.015);
+      }
+      const graphCtrls = this.activeGraphLayerControls.get(layer.id);
+      if (graphCtrls && this.ctx) {
+        for (const ctrl of graphCtrls) {
+          ctrl.gain.gain.setTargetAtTime(
+            ctrl.nodeEnabled ? targetGain : 0,
+            this.ctx.currentTime,
+            0.015,
+          );
+          ctrl.panner.pan.setTargetAtTime(targetPan, this.ctx.currentTime, 0.015);
+        }
       }
     }
   }
@@ -396,7 +417,10 @@ export class StudioAudioEngine {
 
     const layerGain = ctx.createGain();
     layerGain.gain.value = layer.muted ? 0 : layer.volume;
-    layerGain.connect(master);
+    const layerPanner = ctx.createStereoPanner();
+    layerPanner.pan.value = Math.max(-1, Math.min(1, layer.pan ?? 0));
+    layerGain.connect(layerPanner);
+    layerPanner.connect(master);
 
     const eff =
       layer.effectId === 'custom' && layer.effectEnabled && layer.customEffectId
@@ -704,14 +728,25 @@ export class StudioAudioEngine {
     oscStartTime = 0,
     oscStopTime?: number,
     activeLayerFilter?: Set<string>,
-  ): { layerInputs: Map<string, AudioNode>; cleanup: () => void } {
+    collectLiveControls?: boolean,
+  ): {
+    layerInputs: Map<string, AudioNode>;
+    layerControls: Map<string, Array<{ gain: GainNode; panner: StereoPannerNode; nodeEnabled: boolean }>>;
+    layerOutputs: Map<string, AudioNode>;
+    cleanup: () => void;
+  } {
     const graph = project.toneGraph;
     const layerInputs = new Map<string, AudioNode>();
+    const layerControls = new Map<
+      string,
+      Array<{ gain: GainNode; panner: StereoPannerNode; nodeEnabled: boolean }>
+    >();
+    const layerOutputs = new Map<string, AudioNode>();
     const cleanups: Array<() => void> = [];
     const layerMap = new Map(project.layers.map((l) => [l.id, l]));
 
     if (!graph || graph.nodes.length === 0) {
-      return { layerInputs, cleanup: () => {} };
+      return { layerInputs, layerControls, layerOutputs, cleanup: () => {} };
     }
 
     const audioNodes = new Map<string, { input: AudioNode; output: AudioNode }>();
@@ -728,6 +763,15 @@ export class StudioAudioEngine {
           (!activeLayerFilter || activeLayerFilter.has(layer!.id));
         const g = ctx.createGain();
         g.gain.value = !node.enabled || !isLayerActive ? 0 : layer!.volume;
+        const panner = ctx.createStereoPanner();
+        panner.pan.value = Math.max(-1, Math.min(1, layer?.pan ?? 0));
+        g.connect(panner);
+        if (collectLiveControls && layer) {
+          const list = layerControls.get(layer.id) ?? [];
+          list.push({ gain: g, panner, nodeEnabled: node.enabled });
+          layerControls.set(layer.id, list);
+          layerOutputs.set(layer.id, panner);
+        }
 
         let entryNode: AudioNode = g;
         if (layer && layer.effectEnabled) {
@@ -767,7 +811,7 @@ export class StudioAudioEngine {
           }
         }
 
-        audioNodes.set(node.id, { input: entryNode, output: g });
+        audioNodes.set(node.id, { input: entryNode, output: panner });
 
         if (node.layerId) {
           const existing = layerInputs.get(node.layerId);
@@ -854,6 +898,8 @@ export class StudioAudioEngine {
 
     return {
       layerInputs,
+      layerControls,
+      layerOutputs,
       cleanup: () => {
         for (const fn of cleanups) fn();
         for (const pair of audioNodes.values()) {
@@ -876,9 +922,48 @@ export class StudioAudioEngine {
     master.connect(ctx.destination);
     this.activeSessionMaster = master;
 
+    // Stereo L/R live analysers for Master console strip
+    const splitter = ctx.createChannelSplitter(2);
+    const analyserL = ctx.createAnalyser();
+    const analyserR = ctx.createAnalyser();
+    analyserL.fftSize = 256;
+    analyserR.fftSize = 256;
+    analyserL.smoothingTimeConstant = 0.65;
+    analyserR.smoothingTimeConstant = 0.65;
+    master.connect(splitter);
+    splitter.connect(analyserL, 0);
+    splitter.connect(analyserR, 1);
+    this.masterAnalysers = { left: analyserL, right: analyserR };
+    this.activeGraphCleanups.push(() => {
+      try {
+        splitter.disconnect();
+        analyserL.disconnect();
+        analyserR.disconnect();
+      } catch {
+        // ignore
+      }
+    });
+
     if (project.toneGraph && project.toneGraph.nodes.length > 0) {
-      const built = this.buildGraphOnContext(ctx, project, master, true, ctx.currentTime + 0.02);
+      const built = this.buildGraphOnContext(
+        ctx,
+        project,
+        master,
+        true,
+        ctx.currentTime + 0.02,
+        undefined,
+        undefined,
+        true,
+      );
       this.activeLayerInputs = built.layerInputs;
+      this.activeGraphLayerControls = built.layerControls;
+      built.layerOutputs.forEach((outNode, lid) => {
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.65;
+        outNode.connect(analyser);
+        this.layerAnalysers.set(lid, analyser);
+      });
       this.activeGraphCleanups.push(built.cleanup);
       return;
     }
@@ -886,7 +971,17 @@ export class StudioAudioEngine {
     for (const layer of project.layers) {
       const lg = ctx.createGain();
       lg.gain.value = layer.muted ? 0 : layer.volume;
-      lg.connect(master);
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-1, Math.min(1, layer.pan ?? 0));
+      lg.connect(panner);
+      panner.connect(master);
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.65;
+      panner.connect(analyser);
+      this.layerAnalysers.set(layer.id, analyser);
+
       const eff =
         layer.effectId === 'custom' && layer.effectEnabled && layer.customEffectId
           ? buildCustomEffectChain(
@@ -904,9 +999,43 @@ export class StudioAudioEngine {
               layer.effectParams[layer.effectId],
             );
       eff.output.connect(lg);
-      this.activeLayerNodes.set(layer.id, { gain: lg, effect: eff });
+      this.activeLayerNodes.set(layer.id, { gain: lg, panner, effect: eff });
       this.activeLayerInputs.set(layer.id, eff.input);
     }
+  }
+
+  private readAnalyserNormalizedLevel(analyser: AnalyserNode): number {
+    if (!this.meterScratchBuffer || this.meterScratchBuffer.length !== analyser.fftSize) {
+      this.meterScratchBuffer = new Float32Array(analyser.fftSize);
+    }
+    analyser.getFloatTimeDomainData(this.meterScratchBuffer);
+    let sumSq = 0;
+    for (let i = 0; i < this.meterScratchBuffer.length; i++) {
+      const v = this.meterScratchBuffer[i];
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / this.meterScratchBuffer.length);
+    if (rms < 1e-4) return 0;
+    const db = 20 * Math.log10(rms);
+    // Map -54 dB .. 0 dB onto 0 .. 1
+    return Math.max(0, Math.min(1, (db + 54) / 54));
+  }
+
+  public getMixerMeterLevels(): {
+    masterL: number;
+    masterR: number;
+    layers: Record<string, number>;
+  } {
+    const layers: Record<string, number> = {};
+    if (!this.isPlaying || !this.masterAnalysers) {
+      return { masterL: 0, masterR: 0, layers };
+    }
+    const masterL = this.readAnalyserNormalizedLevel(this.masterAnalysers.left);
+    const masterR = this.readAnalyserNormalizedLevel(this.masterAnalysers.right);
+    this.layerAnalysers.forEach((analyser, layerId) => {
+      layers[layerId] = this.readAnalyserNormalizedLevel(analyser);
+    });
+    return { masterL, masterR, layers };
   }
 
   private teardownSessionGraph(): void {
@@ -915,11 +1044,22 @@ export class StudioAudioEngine {
     }
     this.activeGraphCleanups = [];
     this.activeLayerInputs.clear();
+    this.activeGraphLayerControls.clear();
+    this.masterAnalysers = null;
+    for (const analyser of this.layerAnalysers.values()) {
+      try {
+        analyser.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.layerAnalysers.clear();
 
-    for (const { effect, gain } of this.activeLayerNodes.values()) {
+    for (const { effect, gain, panner } of this.activeLayerNodes.values()) {
       effect.cleanup();
       try {
         gain.disconnect();
+        panner.disconnect();
       } catch {
         // ignore
       }
@@ -1156,7 +1296,10 @@ export class StudioAudioEngine {
         for (const layer of activeLayers) {
           const lg = offlineCtx.createGain();
           lg.gain.value = layer.volume;
-          lg.connect(masterGain);
+          const panner = offlineCtx.createStereoPanner();
+          panner.pan.value = Math.max(-1, Math.min(1, layer.pan ?? 0));
+          lg.connect(panner);
+          panner.connect(masterGain);
           const eff =
             layer.effectId === 'custom' && layer.effectEnabled && layer.customEffectId
               ? buildCustomEffectChain(
