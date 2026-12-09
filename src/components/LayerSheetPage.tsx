@@ -133,10 +133,37 @@ function yToStep(y: number, clef: 'treble' | 'bass', staffTopY: number): number 
 }
 
 function getRecommendedClef(layer: Layer): ClefMode {
-  if (layer.instrumentId === 'bass_guitar' || layer.instrumentId === 'synth_bass' || layer.instrumentId === 'cello' || layer.instrumentId === 'trombone') {
+  if (
+    layer.instrumentId === 'bass_guitar' ||
+    layer.instrumentId === 'acoustic_bass' ||
+    layer.instrumentId === 'pick_bass' ||
+    layer.instrumentId === 'fretless_bass' ||
+    layer.instrumentId === 'slap_bass' ||
+    layer.instrumentId === 'double_bass' ||
+    layer.instrumentId === 'synth_bass' ||
+    layer.instrumentId === 'synth_bass_2' ||
+    layer.instrumentId === 'cello' ||
+    layer.instrumentId === 'trombone' ||
+    layer.instrumentId === 'tuba' ||
+    layer.instrumentId === 'bassoon' ||
+    layer.instrumentId === 'baritone_saxophone' ||
+    layer.instrumentId === 'timpani' ||
+    layer.instrumentId === 'taiko_drum'
+  ) {
     return 'bass';
   }
-  if (layer.instrumentId === 'violin' || layer.instrumentId === 'flute' || layer.instrumentId === 'trumpet' || layer.instrumentId === 'clarinet' || layer.instrumentId === 'oboe' || layer.instrumentId === 'saxophone') {
+  if (
+    layer.instrumentId === 'violin' ||
+    layer.instrumentId === 'fiddle' ||
+    layer.instrumentId === 'flute' ||
+    layer.instrumentId === 'piccolo' ||
+    layer.instrumentId === 'trumpet' ||
+    layer.instrumentId === 'muted_trumpet' ||
+    layer.instrumentId === 'clarinet' ||
+    layer.instrumentId === 'oboe' ||
+    layer.instrumentId === 'saxophone' ||
+    layer.instrumentId === 'soprano_saxophone'
+  ) {
     return 'treble';
   }
   return 'grand';
@@ -397,7 +424,7 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
     const snap = Math.min(0.5, insertDuration);
     const beatInBar = Math.min(
       beatsPerBar - snap,
-      Math.max(0, Number((Math.round((relNorm * beatsPerBar) / snap) * snap).toFixed(5))),
+      Math.max(0, Number((Math.round((relNorm * beatsPerBar) / snap) * snap).toFixed(7))),
     );
     const absoluteBeat = barIdx * beatsPerBar + beatInBar;
 
@@ -432,7 +459,7 @@ export const EngravedSheetSvg: React.FC<EngravedSheetSvgProps> = ({
       const newNote: NoteItem = {
         id: makeId('n'),
         midi,
-        startBeat: Number(resolved.beat.toFixed(5)),
+        startBeat: Number(resolved.beat.toFixed(7)),
         duration: insertDuration,
         velocity: 0.85,
         layerId: layer.id,

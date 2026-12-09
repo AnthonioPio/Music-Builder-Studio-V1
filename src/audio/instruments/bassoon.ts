@@ -3,7 +3,7 @@ import type { InstrumentModule } from './types';
 const bassoon: InstrumentModule = {
   id: 'bassoon',
   name: 'Bassoon',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Warm tenor-bass double-reed woodwind with woody core.',
   order: 16.2,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

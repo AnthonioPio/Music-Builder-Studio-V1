@@ -3,7 +3,7 @@ import type { InstrumentModule } from './types';
 const tuba: InstrumentModule = {
   id: 'tuba',
   name: 'Tuba',
-  category: 'Wind & Brass',
+  category: 'Brass',
   description: 'Foundational orchestral tuba with deep brass authority.',
   order: 14.5,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

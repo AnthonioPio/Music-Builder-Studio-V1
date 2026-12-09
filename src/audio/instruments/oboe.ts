@@ -3,7 +3,7 @@ import type { InstrumentModule } from './types';
 const oboe: InstrumentModule = {
   id: 'oboe',
   name: 'Oboe',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Expressive double-reed oboe with focused nasal core.',
   order: 16,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

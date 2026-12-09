@@ -3,7 +3,7 @@ import type { InstrumentModule } from './types';
 const clarinet: InstrumentModule = {
   id: 'clarinet',
   name: 'Clarinet',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Woodwind clarinet emphasizing hollow odd harmonics.',
   order: 15,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

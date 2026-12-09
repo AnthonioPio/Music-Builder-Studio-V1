@@ -4,7 +4,7 @@ import type { InstrumentModule } from './types';
 const piccolo: InstrumentModule = {
   id: 'piccolo',
   name: 'Piccolo',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Bright high-register orchestral piccolo flute.',
   order: 11.1,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

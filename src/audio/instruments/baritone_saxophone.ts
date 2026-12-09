@@ -3,7 +3,7 @@ import type { InstrumentModule } from './types';
 const baritoneSaxophone: InstrumentModule = {
   id: 'baritone_saxophone',
   name: 'Baritone Saxophone',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Deep bold baritone saxophone with resonant low reed growl.',
   order: 12.3,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

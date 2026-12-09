@@ -184,8 +184,8 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                       disabled={allSelectedLocked}
                       min={0}
                       max={bars * beatsPerBar}
-                      step={0.03125}
-                      value={Number(primaryNote.startBeat.toFixed(5))}
+                      step={0.0078125}
+                      value={Number(primaryNote.startBeat.toFixed(7))}
                       onChange={(e) => {
                         const v = parseFloat(e.target.value);
                         if (!Number.isNaN(v) && v >= 0) {
@@ -201,13 +201,13 @@ export const TimelineInspector: React.FC<TimelineInspectorProps> = ({
                     <input
                       type="number"
                       disabled={allSelectedLocked}
-                      min={0.03125}
+                      min={0.0078125}
                       max={64}
-                      step={0.03125}
-                      value={Number(primaryNote.duration.toFixed(5))}
+                      step={0.0078125}
+                      value={Number(primaryNote.duration.toFixed(7))}
                       onChange={(e) => {
                         const v = parseFloat(e.target.value);
-                        if (!Number.isNaN(v) && v >= 0.03125) {
+                        if (!Number.isNaN(v) && v >= 0.0078125) {
                           onUpdateSelectedNotes({ duration: v });
                         }
                       }}

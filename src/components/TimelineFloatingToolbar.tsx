@@ -970,8 +970,8 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
                 type="number"
                 min={0}
                 max={totalBeats}
-                step={0.03125}
-                value={Number(isolation.pointABeat.toFixed(5))}
+                step={0.0078125}
+                value={Number(isolation.pointABeat.toFixed(7))}
                 onChange={(e) => {
                   const v = parseFloat(e.target.value);
                   if (!Number.isNaN(v) && v >= 0) {
@@ -982,7 +982,7 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
               />
               <button
                 type="button"
-                onClick={() => onUpdateIsolation({ pointABeat: Number(rulerBeat.toFixed(5)) })}
+                onClick={() => onUpdateIsolation({ pointABeat: Number(rulerBeat.toFixed(7)) })}
                 className="w-full h-7 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-sky-300 border border-white/[0.06] cursor-pointer"
               >
                 Set A to Ruler
@@ -993,10 +993,10 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
               <label className="text-[11px] text-sky-300 block">Point B (Beat)</label>
               <input
                 type="number"
-                min={0.03125}
+                min={0.0078125}
                 max={totalBeats}
-                step={0.03125}
-                value={Number(isolation.pointBBeat.toFixed(5))}
+                step={0.0078125}
+                value={Number(isolation.pointBBeat.toFixed(7))}
                 onChange={(e) => {
                   const v = parseFloat(e.target.value);
                   if (!Number.isNaN(v) && v > 0) {
@@ -1007,7 +1007,7 @@ export const TimelineFloatingToolbar: React.FC<TimelineFloatingToolbarProps> = (
               />
               <button
                 type="button"
-                onClick={() => onUpdateIsolation({ pointBBeat: Number(rulerBeat.toFixed(5)) })}
+                onClick={() => onUpdateIsolation({ pointBBeat: Number(rulerBeat.toFixed(7)) })}
                 className="w-full h-7 rounded-md bg-[#1A202E] hover:bg-[#232B3E] text-[11px] text-sky-300 border border-white/[0.06] cursor-pointer"
               >
                 Set B to Ruler

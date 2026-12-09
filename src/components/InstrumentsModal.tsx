@@ -262,7 +262,8 @@ export const InstrumentsModal: React.FC<InstrumentsModalProps> = ({
             return (
               <section key={category} className="space-y-2.5">
                 <h3 className="text-xs font-semibold text-slate-300 tracking-wide">
-                  {category}
+                  {category}{' '}
+                  <span className="text-slate-500 font-normal">({items.length})</span>
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                   {items.map((inst) => {

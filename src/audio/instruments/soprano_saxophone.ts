@@ -3,7 +3,7 @@ import type { InstrumentModule } from './types';
 const sopranoSaxophone: InstrumentModule = {
   id: 'soprano_saxophone',
   name: 'Soprano Saxophone',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Focused lyrical straight soprano saxophone.',
   order: 12.1,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

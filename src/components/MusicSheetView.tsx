@@ -793,7 +793,7 @@ export const MusicSheetView: React.FC<MusicSheetViewProps> = ({
           </span>
           <span className="text-slate-500" aria-hidden="true">·</span>
           <span className="font-mono-tabular text-slate-300 whitespace-nowrap">
-            Beat {Number(selectedNote.startBeat.toFixed(5))} ({Number(selectedNote.duration.toFixed(5))}b)
+            Beat {Number(selectedNote.startBeat.toFixed(7))} ({Number(selectedNote.duration.toFixed(7))}b)
           </span>
           {selectedNoteLocked && (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-semibold">

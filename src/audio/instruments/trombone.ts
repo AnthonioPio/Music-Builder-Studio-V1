@@ -3,7 +3,7 @@ import type { InstrumentModule } from './types';
 const trombone: InstrumentModule = {
   id: 'trombone',
   name: 'Trombone',
-  category: 'Wind & Brass',
+  category: 'Brass',
   description: 'Rich tenor trombone with smooth brass resonance.',
   order: 14,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   EFFECTS,
+  INSTRUMENT_CATEGORIES,
   INSTRUMENTS,
   getEffectDefinition,
 } from '../constants/audioCatalog';
@@ -162,10 +163,14 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
                 aria-label="Preview Instrument"
                 className="flex-1 min-w-0 h-9 px-2 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs text-slate-100"
               >
-                {INSTRUMENTS.map((inst) => (
-                  <option key={inst.id} value={inst.id}>
-                    Test: {inst.name}
-                  </option>
+                {INSTRUMENT_CATEGORIES.map((category) => (
+                  <optgroup key={category} label={category}>
+                    {INSTRUMENTS.filter((inst) => inst.category === category).map((inst) => (
+                      <option key={inst.id} value={inst.id}>
+                        Test: {inst.name}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
               <button
@@ -405,10 +410,14 @@ export const ToneMixerInspector: React.FC<ToneMixerInspectorProps> = ({
                               }
                               className="w-full h-9 px-2 rounded-lg bg-[#1A202E] border border-white/[0.08] text-xs text-slate-100"
                             >
-                              {INSTRUMENTS.map((inst) => (
-                                <option key={inst.id} value={inst.id}>
-                                  {inst.name}
-                                </option>
+                              {INSTRUMENT_CATEGORIES.map((category) => (
+                                <optgroup key={category} label={category}>
+                                  {INSTRUMENTS.filter((inst) => inst.category === category).map((inst) => (
+                                    <option key={inst.id} value={inst.id}>
+                                      {inst.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
                               ))}
                             </select>
                           </label>

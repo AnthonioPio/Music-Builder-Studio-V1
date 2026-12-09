@@ -35,10 +35,12 @@ const SNAP_MODE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: '0.125', label: 'Snap to 1/8 beat' },
   { value: '0.0625', label: 'Snap to 1/16 beat' },
   { value: '0.03125', label: 'Snap to 1/32 beat' },
+  { value: '0.015625', label: 'Snap to 1/64 beat' },
+  { value: '0.0078125', label: 'Snap to 1/128 beat' },
 ];
 
 function formatBeat(value: number): string {
-  return Number(value.toFixed(4)).toString();
+  return Number(value.toFixed(7)).toString();
 }
 
 export const TimelineTimeScaleModal: React.FC<TimelineTimeScaleModalProps> = ({
@@ -103,7 +105,7 @@ export const TimelineTimeScaleModal: React.FC<TimelineTimeScaleModalProps> = ({
   const previewStats = useMemo(() => {
     const roundVal = (raw: number, minVal: number) => {
       const snapped = activeSnapStep ? Math.round(raw / activeSnapStep) * activeSnapStep : raw;
-      return Math.max(minVal, Number(snapped.toFixed(5)));
+      return Math.max(minVal, Number(snapped.toFixed(7)));
     };
 
     const sampleNote =
@@ -116,11 +118,11 @@ export const TimelineTimeScaleModal: React.FC<TimelineTimeScaleModalProps> = ({
     const beforeStart = sampleNote.startBeat;
     const beforeDur = sampleNote.duration;
     const afterStart = roundVal(beforeStart * parsedFactor, 0);
-    const afterDur = roundVal(beforeDur * parsedFactor, 0.03125);
+    const afterDur = roundVal(beforeDur * parsedFactor, 0.0078125);
 
     let maxEnd = 0;
     for (const n of notes) {
-      const end = roundVal(n.startBeat * parsedFactor, 0) + roundVal(n.duration * parsedFactor, 0.03125);
+      const end = roundVal(n.startBeat * parsedFactor, 0) + roundVal(n.duration * parsedFactor, 0.0078125);
       if (end > maxEnd) maxEnd = end;
     }
     const notesNeededBars = Math.max(1, Math.ceil(maxEnd / Math.max(1, beatsPerBar)));

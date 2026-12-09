@@ -734,11 +734,11 @@ export default function App() {
       const curr = projectRef.current;
       handleRecordTimelineHistory(curr.notes);
 
-      const minNoteBeat = 0.03125;
+      const minNoteBeat = 0.0078125;
       const snap = options.snapStep && options.snapStep > 0 ? options.snapStep : null;
       const roundToStep = (val: number, minVal: number) => {
         const scaled = snap ? Math.round(val / snap) * snap : val;
-        return Number(Math.max(minVal, scaled).toFixed(5));
+        return Number(Math.max(minVal, scaled).toFixed(7));
       };
 
       const scaleProjectData = (p: ProjectData): ProjectData => {

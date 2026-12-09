@@ -4,7 +4,7 @@ import type { InstrumentModule } from './types';
 const flute: InstrumentModule = {
   id: 'flute',
   name: 'Flute',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Concert silver flute with airy chiff transient.',
   order: 11,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

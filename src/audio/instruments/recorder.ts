@@ -4,7 +4,7 @@ import type { InstrumentModule } from './types';
 const recorder: InstrumentModule = {
   id: 'recorder',
   name: 'Recorder',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Pure fipple woodwind recorder with gentle breath attack.',
   order: 11.2,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

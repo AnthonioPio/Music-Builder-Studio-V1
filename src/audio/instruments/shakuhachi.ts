@@ -4,7 +4,7 @@ import type { InstrumentModule } from './types';
 const shakuhachi: InstrumentModule = {
   id: 'shakuhachi',
   name: 'Shakuhachi',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Expressive bamboo end-blown flute with airy pitch inflection.',
   order: 11.5,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

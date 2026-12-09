@@ -4,7 +4,7 @@ import type { InstrumentModule } from './types';
 const panFlute: InstrumentModule = {
   id: 'pan_flute',
   name: 'Pan Flute',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Breathy cane panpipes with soft wind chiff.',
   order: 11.3,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

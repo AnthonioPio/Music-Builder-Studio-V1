@@ -3,7 +3,7 @@ import type { InstrumentModule } from './types';
 const ocarina: InstrumentModule = {
   id: 'ocarina',
   name: 'Ocarina',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Warm ceramic vessel flute with pure rounded tone.',
   order: 11.4,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

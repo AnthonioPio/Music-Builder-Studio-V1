@@ -3,7 +3,7 @@ import type { InstrumentModule } from './types';
 const bagpipes: InstrumentModule = {
   id: 'bagpipes',
   name: 'Bagpipes',
-  category: 'Wind & Brass',
+  category: 'Woodwinds',
   description: 'Highland chanter reed voice over resonant fifth drone.',
   order: 16.3,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

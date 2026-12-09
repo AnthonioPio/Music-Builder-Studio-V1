@@ -38,12 +38,35 @@ interface VolumeEnvelopeGraphProps {
   onChangePoints: (next: GraphEnvelopePoint[]) => void;
 }
 
-type SnapMode = 'free' | 'half' | 'beat' | 'bar';
+type SnapMode =
+  | 'free'
+  | 'bar'
+  | 'beat'
+  | '1/2'
+  | '1/4'
+  | '1/8'
+  | '1/16'
+  | '1/32'
+  | '1/64'
+  | '1/128';
 type GraphTool = 'select' | 'add' | 'pan' | 'zoom';
 
 const MIN_ZOOM = 1;
-const MAX_ZOOM = 32;
-const ZOOM_PRESETS = [1, 2, 4, 8, 16, 32];
+const MAX_ZOOM = 128;
+const ZOOM_PRESETS = [1, 2, 4, 8, 16, 32, 64, 128];
+
+const SNAP_OPTIONS: Array<{ id: SnapMode; label: string; beats?: number }> = [
+  { id: 'free', label: 'Free' },
+  { id: 'bar', label: 'Bar' },
+  { id: 'beat', label: 'Beat', beats: 1 },
+  { id: '1/2', label: '1/2', beats: 0.5 },
+  { id: '1/4', label: '1/4', beats: 0.25 },
+  { id: '1/8', label: '1/8', beats: 0.125 },
+  { id: '1/16', label: '1/16', beats: 0.0625 },
+  { id: '1/32', label: '1/32', beats: 0.03125 },
+  { id: '1/64', label: '1/64', beats: 0.015625 },
+  { id: '1/128', label: '1/128', beats: 0.0078125 },
+];
 
 const MAX_ENV_VOL = 1.5;
 const GRAPH_HEIGHT = 290;
@@ -156,15 +179,14 @@ export const VolumeEnvelopeGraph: React.FC<VolumeEnvelopeGraphProps> = ({
   const snapXValue = useCallback(
     (rawX: number) => {
       const clamped = Math.max(xMin, Math.min(xMax, rawX));
-      if (snapMode === 'free') return Number(clamped.toFixed(3));
+      if (snapMode === 'free') return Number(clamped.toFixed(7));
+      const opt = SNAP_OPTIONS.find((s) => s.id === snapMode);
       const step =
-        snapMode === 'half'
-          ? 0.5
-          : snapMode === 'beat'
-            ? 1
-            : Math.max(1, beatsPerBar);
+        snapMode === 'bar'
+          ? Math.max(1, beatsPerBar)
+          : (opt?.beats ?? 1);
       const snapped = xMin + Math.round((clamped - xMin) / step) * step;
-      return Math.max(xMin, Math.min(xMax, Number(snapped.toFixed(4))));
+      return Math.max(xMin, Math.min(xMax, Number(snapped.toFixed(7))));
     },
     [beatsPerBar, snapMode, xMax, xMin],
   );
@@ -307,22 +329,30 @@ export const VolumeEnvelopeGraph: React.FC<VolumeEnvelopeGraphProps> = ({
         ctx.stroke();
       }
 
-      // High-zoom sub-beat subdivisions (especially crisp at 8x–32x)
-      if (xVal < xMax - 0.01 && pxPerBeat >= 44) {
-        const subDivs = pxPerBeat >= 140 ? 4 : 2;
-        for (let s = 1; s < subDivs; s++) {
-          const sx = xVal + s / subDivs;
-          if (sx >= xMax) break;
-          const spx = xToPx(sx);
-          ctx.strokeStyle =
-            subDivs === 4 && s % 2 === 1
-              ? 'rgba(255, 255, 255, 0.025)'
-              : 'rgba(255, 255, 255, 0.045)';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(spx + 0.5, PAD_TOP);
-          ctx.lineTo(spx + 0.5, PAD_TOP + plotH);
-          ctx.stroke();
+      // High-zoom sub-beat subdivisions (scales down to 1/128 beat when zoomed in up to 128x)
+      if (xVal < xMax - 0.001 && pxPerBeat >= 32) {
+        let subDivs = 128;
+        while (subDivs > 2 && pxPerBeat / subDivs < 10) {
+          subDivs = Math.floor(subDivs / 2);
+        }
+        if (pxPerBeat / subDivs >= 8) {
+          for (let s = 1; s < subDivs; s++) {
+            const sx = xVal + s / subDivs;
+            if (sx >= xMax) break;
+            const spx = xToPx(sx);
+            const isHalf = subDivs >= 2 && s === subDivs / 2;
+            const isQuarter = subDivs >= 4 && s % (subDivs / 4) === 0;
+            ctx.strokeStyle = isHalf
+              ? 'rgba(255, 255, 255, 0.065)'
+              : isQuarter
+                ? 'rgba(255, 255, 255, 0.04)'
+                : 'rgba(255, 255, 255, 0.022)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(spx + 0.5, PAD_TOP);
+            ctx.lineTo(spx + 0.5, PAD_TOP + plotH);
+            ctx.stroke();
+          }
         }
       }
 
@@ -797,7 +827,7 @@ export const VolumeEnvelopeGraph: React.FC<VolumeEnvelopeGraphProps> = ({
               type="button"
               onClick={() => setActiveTool('zoom')}
               aria-pressed={activeTool === 'zoom'}
-              title="Zoom Horizontal (Click to zoom in up to 32x, Shift/Right-click to zoom out)"
+              title="Zoom Horizontal (Click to zoom in up to 128x, Shift/Right-click to zoom out)"
               className={`px-2 py-1 rounded-md text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 activeTool === 'zoom'
                   ? 'bg-sky-500 text-slate-950 font-semibold'
@@ -809,28 +839,20 @@ export const VolumeEnvelopeGraph: React.FC<VolumeEnvelopeGraphProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-0.5 bg-[#0B0E14] p-0.5 rounded-lg border border-white/[0.07]">
-            {(
-              [
-                { id: 'free', label: 'Free' },
-                { id: 'half', label: '1/2' },
-                { id: 'beat', label: 'Beat' },
-                { id: 'bar', label: 'Bar' },
-              ] as Array<{ id: SnapMode; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setSnapMode(opt.id)}
-                className={`px-2 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors ${
-                  snapMode === opt.id
-                    ? 'bg-amber-500 text-slate-950 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div className="flex items-center gap-1 bg-[#0B0E14] px-2 py-0.5 rounded-lg border border-white/[0.07]">
+            <span className="text-[10px] font-semibold text-slate-400">Snap</span>
+            <select
+              aria-label="Graph Snap Resolution"
+              value={snapMode}
+              onChange={(e) => setSnapMode(e.target.value as SnapMode)}
+              className="h-6 bg-transparent text-[11px] font-mono-tabular font-semibold text-amber-300 cursor-pointer focus:outline-none"
+            >
+              {SNAP_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id} className="bg-[#131722] text-slate-100">
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="flex items-center gap-0.5 bg-[#0B0E14] p-0.5 rounded-lg border border-white/[0.07]">
@@ -865,7 +887,7 @@ export const VolumeEnvelopeGraph: React.FC<VolumeEnvelopeGraphProps> = ({
               type="button"
               disabled={zoomFactor >= MAX_ZOOM}
               onClick={() => applyZoomAnchored(zoomFactor * 1.6)}
-              title="Zoom In Horizontally (up to 32x)"
+              title="Zoom In Horizontally (up to 128x)"
               aria-label="Zoom In Horizontally"
               className="px-1.5 py-1 rounded-md text-slate-300 hover:text-white disabled:opacity-35 cursor-pointer"
             >

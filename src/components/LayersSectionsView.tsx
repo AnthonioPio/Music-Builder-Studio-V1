@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getProjectViewMemory, setProjectViewMemory } from '../utils/viewMemory';
 import {
+  INSTRUMENT_CATEGORIES,
   INSTRUMENTS,
   LAYER_COLORS,
   SECTION_COLORS,
@@ -541,10 +542,14 @@ export const LayersSectionsView: React.FC<LayersSectionsViewProps> = ({
                             aria-label={`Instrument for ${layer.name}`}
                             className="w-full h-8 px-2.5 rounded-lg bg-[#0B0E14] border border-white/[0.08] text-[11px] text-slate-200 focus:outline-none disabled:opacity-45"
                           >
-                            {INSTRUMENTS.map((inst) => (
-                              <option key={inst.id} value={inst.id}>
-                                {inst.name}
-                              </option>
+                            {INSTRUMENT_CATEGORIES.map((category) => (
+                              <optgroup key={category} label={category}>
+                                {INSTRUMENTS.filter((inst) => inst.category === category).map((inst) => (
+                                  <option key={inst.id} value={inst.id}>
+                                    {inst.name}
+                                  </option>
+                                ))}
+                              </optgroup>
                             ))}
                           </select>
                         </div>

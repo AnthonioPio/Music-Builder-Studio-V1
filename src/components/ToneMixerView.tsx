@@ -35,8 +35,8 @@ import { ToneMixerToolbar } from './ToneMixerToolbar';
 const NODE_WIDTH = 196;
 const NODE_HEIGHT = 96;
 const GRID_SIZE = 24;
-const MIN_ZOOM = 0.4;
-const MAX_ZOOM = 2.0;
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 4.0;
 
 interface ToneMixerViewProps {
   project: ProjectData;

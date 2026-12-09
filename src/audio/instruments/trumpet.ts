@@ -3,7 +3,7 @@ import type { InstrumentModule } from './types';
 const trumpet: InstrumentModule = {
   id: 'trumpet',
   name: 'Trumpet',
-  category: 'Wind & Brass',
+  category: 'Brass',
   description: 'Bright orchestral trumpet with crisp brass attack.',
   order: 13,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

@@ -3,7 +3,7 @@ import type { InstrumentModule } from './types';
 const frenchHorn: InstrumentModule = {
   id: 'french_horn',
   name: 'French Horn',
-  category: 'Wind & Brass',
+  category: 'Brass',
   description: 'Noble orchestral French horn with warm rounded brass bloom.',
   order: 13.5,
   scheduleNote: ({ ctx, destination, freq, startTime, durationSec, velocity }) => {

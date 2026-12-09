@@ -96,7 +96,8 @@ const RULER_HEIGHT = 48;
 const ROW_HEIGHT = 22;
 const LABEL_WIDTH_DESKTOP = 96;
 const LABEL_WIDTH_MOBILE = 76;
-const MIN_BEAT_STEP = 0.03125;
+const MIN_BEAT_STEP = 0.0078125;
+const MAX_BEAT_WIDTH = 6144;
 const MUTED_LAYER_COLOR = '#4B5563';
 const SNAP_STEPS: Array<{ value: number; label: string }> = [
   { value: 1, label: '1 Bt' },
@@ -105,6 +106,8 @@ const SNAP_STEPS: Array<{ value: number; label: string }> = [
   { value: 0.125, label: '1/8' },
   { value: 0.0625, label: '1/16' },
   { value: 0.03125, label: '1/32' },
+  { value: 0.015625, label: '1/64' },
+  { value: 0.0078125, label: '1/128' },
 ];
 
 function getContrastTextColor(hex: string): string {
@@ -433,7 +436,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const snapBeat = useCallback(
     (rawBeat: number) => {
       const snapped = Math.round(rawBeat / snapStep) * snapStep;
-      return Math.max(0, Math.min(totalBeats - snapStep, Number(snapped.toFixed(5))));
+      return Math.max(0, Math.min(totalBeats - snapStep, Number(snapped.toFixed(7))));
     },
     [snapStep, totalBeats],
   );
@@ -443,7 +446,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const gridW = Math.max(100, viewportSize.width - labelWidth);
       const anchorX = anchorCanvasX ?? gridW / 2;
       const beatAtAnchor = (scrollX + anchorX) / beatWidth;
-      const nextBeatWidth = Math.max(16, Math.min(1536, beatWidth * factor));
+      const nextBeatWidth = Math.max(16, Math.min(MAX_BEAT_WIDTH, beatWidth * factor));
       const nextScrollX = beatAtAnchor * nextBeatWidth - anchorX;
       setBeatWidth(nextBeatWidth);
       setScrollX(Math.max(0, nextScrollX));
@@ -471,7 +474,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         id: makeId('n'),
         startBeat: Math.max(
           0,
-          Math.min(totalBeats - MIN_BEAT_STEP, Number((baseBeat + c.startBeat).toFixed(5))),
+          Math.min(totalBeats - MIN_BEAT_STEP, Number((baseBeat + c.startBeat).toFixed(7))),
         ),
       }))
       .filter(
@@ -571,10 +574,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         0,
         Math.min(
           totalBeats - snapStep,
-          Number((Math.floor(rulerBeat / snapStep + 1e-6) * snapStep).toFixed(5)),
+          Number((Math.floor(rulerBeat / snapStep + 1e-6) * snapStep).toFixed(7)),
         ),
       );
-      const colEnd = Math.min(totalBeats, Number((colStart + snapStep).toFixed(5)));
+      const colEnd = Math.min(totalBeats, Number((colStart + snapStep).toFixed(7)));
       selectColumnRange(colStart, colEnd, mode);
     },
     [rulerBeat, selectColumnRange, snapStep, totalBeats],
@@ -666,13 +669,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const maxEnd = Math.max(...selectedNotes.map((n) => n.startBeat + n.duration));
       const colStart = Math.max(
         0,
-        Number((Math.floor(minStart / snapStep + 1e-6) * snapStep).toFixed(5)),
+        Number((Math.floor(minStart / snapStep + 1e-6) * snapStep).toFixed(7)),
       );
       const colEnd = Math.max(
-        Number((colStart + snapStep).toFixed(5)),
+        Number((colStart + snapStep).toFixed(7)),
         Math.min(
           totalBeats,
-          Number((Math.ceil(maxEnd / snapStep - 1e-6) * snapStep).toFixed(5)),
+          Number((Math.ceil(maxEnd / snapStep - 1e-6) * snapStep).toFixed(7)),
         ),
       );
       setDeleteColStart(colStart);
@@ -682,10 +685,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         0,
         Math.min(
           totalBeats - snapStep,
-          Number((Math.floor(rulerBeat / snapStep + 1e-6) * snapStep).toFixed(5)),
+          Number((Math.floor(rulerBeat / snapStep + 1e-6) * snapStep).toFixed(7)),
         ),
       );
-      const colEnd = Math.min(totalBeats, Number((colStart + snapStep).toFixed(5)));
+      const colEnd = Math.min(totalBeats, Number((colStart + snapStep).toFixed(7)));
       setDeleteColStart(colStart);
       setDeleteColEnd(colEnd);
     }
@@ -695,7 +698,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
   const deleteColPreview = useMemo(() => {
     const start = Math.max(0, Math.min(deleteColStart, deleteColEnd));
     const end = Math.max(start, deleteColEnd);
-    const span = Number((end - start).toFixed(5));
+    const span = Number((end - start).toFixed(7));
     let deleteCount = 0;
     let shiftCount = 0;
     if (span > 1e-5) {
@@ -746,7 +749,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             if (shiftSucceeding && n.startBeat >= end - 1e-4) {
               next.push({
                 ...n,
-                startBeat: Math.max(start, Number((n.startBeat - span).toFixed(5))),
+                startBeat: Math.max(start, Number((n.startBeat - span).toFixed(7))),
               });
               continue;
             }
@@ -766,7 +769,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
       if (shiftSucceeding) {
         if (rulerBeat >= end - 1e-4) {
-          onSetRulerBeat(Math.max(start, Number((rulerBeat - span).toFixed(5))));
+          onSetRulerBeat(Math.max(start, Number((rulerBeat - span).toFixed(7))));
         } else if (rulerBeat > start) {
           onSetRulerBeat(start);
         }
@@ -1124,6 +1127,27 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         ctx.textBaseline = 'middle';
         ctx.fillText(`.${beatInBar}`, x + 3, 39);
       }
+
+      // Sub-beat ruler ticks when zoomed in
+      if (beatWidth >= 80 && b < totalBeats) {
+        const stepsPerBeat = snapStep < 1 ? Math.round(1 / snapStep) : 4;
+        let tickDivs = stepsPerBeat;
+        while (tickDivs > 1 && beatWidth / tickDivs < 10) {
+          tickDivs = Math.floor(tickDivs / 2);
+        }
+        if (tickDivs > 1) {
+          for (let s = 1; s < tickDivs; s++) {
+            const subX = x + (s / tickDivs) * beatWidth;
+            const isHalf = tickDivs >= 2 && s === tickDivs / 2;
+            ctx.strokeStyle = isHalf ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.08)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(subX + 0.5, isHalf ? 36 : 41);
+            ctx.lineTo(subX + 0.5, RULER_HEIGHT);
+            ctx.stroke();
+          }
+        }
+      }
     }
 
     // Selected Columns highlight on ruler
@@ -1201,6 +1225,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     scrollX,
     sections,
     selectedColRange,
+    snapStep,
     totalBeats,
     viewportSize.width,
   ]);
@@ -1773,7 +1798,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     if (!rulerDragRef.current) return;
     const snapped = Math.max(
       0,
-      Math.min(totalBeats, Number((Math.round(rawBeat / snapStep) * snapStep).toFixed(5))),
+      Math.min(totalBeats, Number((Math.round(rawBeat / snapStep) * snapStep).toFixed(7))),
     );
     if (rulerDragRef.current === 'pointA') {
       onUpdateIsolation({ pointABeat: snapped });
@@ -2066,10 +2091,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
           0,
           Math.min(
             totalBeats - snapStep,
-            Number((Math.floor(rawBeat / snapStep + 1e-6) * snapStep).toFixed(5)),
+            Number((Math.floor(rawBeat / snapStep + 1e-6) * snapStep).toFixed(7)),
           ),
         );
-        const colEnd = Math.min(totalBeats, Number((colStart + snapStep).toFixed(5)));
+        const colEnd = Math.min(totalBeats, Number((colStart + snapStep).toFixed(7)));
         setColMarquee({ startBeat: colStart, endBeat: colEnd });
         gridActionRef.current = {
           type: 'selectColumns',
@@ -2138,7 +2163,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
       const newMidY = (pts[0].y + pts[1].y) / 2;
 
       const scale = newDistX / pinchStateRef.current.distX;
-      const nextBw = Math.max(16, Math.min(1536, pinchStateRef.current.beatWidth * scale));
+      const nextBw = Math.max(16, Math.min(MAX_BEAT_WIDTH, pinchStateRef.current.beatWidth * scale));
       const dx = newMidX - pinchStateRef.current.midX;
       const dy = newMidY - pinchStateRef.current.midY;
 
@@ -2170,7 +2195,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
 
     if (action.type === 'draw' && action.noteId && action.startBeat !== undefined) {
       const endBeat = Math.max(action.startBeat + snapStep, Math.round(rawBeat / snapStep) * snapStep);
-      const dur = Math.max(snapStep, Number((endBeat - action.startBeat).toFixed(5)));
+      const dur = Math.max(snapStep, Number((endBeat - action.startBeat).toFixed(7)));
       onChangeNotes(
         (prev) => prev.map((n) => (n.id === action.noteId ? { ...n, duration: dur } : n)),
         { recordHistory: false },
@@ -2209,7 +2234,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
               ...n,
               startBeat: Math.max(
                 0,
-                Math.min(totalBeats - MIN_BEAT_STEP, Number((orig.startBeat + dBeat).toFixed(5))),
+                Math.min(totalBeats - MIN_BEAT_STEP, Number((orig.startBeat + dBeat).toFixed(7))),
               ),
               midi: Math.max(MIN_MIDI, Math.min(MAX_MIDI, orig.midi + dMidi)),
             };
@@ -2231,7 +2256,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
             if (!orig) return n;
             return {
               ...n,
-              duration: Math.max(snapStep, Number((orig.duration + dBeat).toFixed(5))),
+              duration: Math.max(snapStep, Number((orig.duration + dBeat).toFixed(7))),
             };
           }),
         { recordHistory: false },
@@ -2249,13 +2274,13 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         0,
         Math.min(
           totalBeats - snapStep,
-          Number((Math.floor(rawBeat / snapStep + 1e-6) * snapStep).toFixed(5)),
+          Number((Math.floor(rawBeat / snapStep + 1e-6) * snapStep).toFixed(7)),
         ),
       );
       const startBeat = Math.max(0, Math.min(action.startBeat, currCol));
       const endBeat = Math.min(
         totalBeats,
-        Number((Math.max(action.startBeat, currCol) + snapStep).toFixed(5)),
+        Number((Math.max(action.startBeat, currCol) + snapStep).toFixed(7)),
       );
       setColMarquee({ startBeat, endBeat });
     }
@@ -2371,7 +2396,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                 value={snapStep}
                 onChange={(e) => setSnapStep(parseFloat(e.target.value))}
                 aria-label="Note Resolution"
-                title="Note Resolution (1 Beat down to 1/32 Beat)"
+                title="Note Resolution (1 Beat down to 1/128 Beat)"
                 className="bg-transparent text-xs font-mono-tabular font-semibold text-amber-300 cursor-pointer focus:outline-none"
               >
                 {SNAP_STEPS.map((opt) => (
@@ -2835,7 +2860,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                         if (!Number.isNaN(v) && v >= 0) {
                           setDeleteColStart(v);
                           if (deleteColEnd <= v) {
-                            setDeleteColEnd(Math.min(totalBeats, Number((v + snapStep).toFixed(5))));
+                            setDeleteColEnd(Math.min(totalBeats, Number((v + snapStep).toFixed(7))));
                           }
                         }
                       }}
@@ -2846,7 +2871,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     <span className="text-[11px] text-slate-400 block">To Beat</span>
                     <input
                       type="number"
-                      min={0.03125}
+                      min={MIN_BEAT_STEP}
                       max={totalBeats}
                       step={snapStep}
                       value={deleteColEnd}
@@ -2868,8 +2893,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                       onClick={() => {
                         const minStart = Math.min(...selectedNotes.map((n) => n.startBeat));
                         const maxEnd = Math.max(...selectedNotes.map((n) => n.startBeat + n.duration));
-                        const cs = Math.max(0, Number((Math.floor(minStart / snapStep + 1e-6) * snapStep).toFixed(5)));
-                        const ce = Math.max(Number((cs + snapStep).toFixed(5)), Math.min(totalBeats, Number((Math.ceil(maxEnd / snapStep - 1e-6) * snapStep).toFixed(5))));
+                        const cs = Math.max(0, Number((Math.floor(minStart / snapStep + 1e-6) * snapStep).toFixed(7)));
+                        const ce = Math.max(Number((cs + snapStep).toFixed(7)), Math.min(totalBeats, Number((Math.ceil(maxEnd / snapStep - 1e-6) * snapStep).toFixed(7))));
                         setDeleteColStart(cs);
                         setDeleteColEnd(ce);
                       }}
@@ -2881,9 +2906,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const cs = Math.max(0, Math.min(totalBeats - snapStep, Number((Math.floor(rulerBeat / snapStep + 1e-6) * snapStep).toFixed(5))));
+                      const cs = Math.max(0, Math.min(totalBeats - snapStep, Number((Math.floor(rulerBeat / snapStep + 1e-6) * snapStep).toFixed(7))));
                       setDeleteColStart(cs);
-                      setDeleteColEnd(Math.min(totalBeats, Number((cs + snapStep).toFixed(5))));
+                      setDeleteColEnd(Math.min(totalBeats, Number((cs + snapStep).toFixed(7))));
                     }}
                     className="h-7 px-2 rounded-md bg-[#0B0E14] hover:bg-[#1A202E] border border-white/[0.08] text-[11px] text-slate-300 cursor-pointer"
                   >
