@@ -5,6 +5,7 @@ import type {
   SelectSubMode,
   TimelineTool,
 } from '../types/music';
+import type { HandPositionMode } from './guitarErgonomics';
 import type { AccidentalChoice, ClefMode, NoteDurationValue } from './musicNotation';
 
 export interface TimelineViewMemory {
@@ -79,6 +80,8 @@ export interface GuitarViewMemory {
   fretCount: number;
   userEditedFrets: boolean;
   voicingMode: 'smart' | 'all';
+  positionMode: HandPositionMode;
+  manualAnchorFret: number | null;
   selectedLayerId: string;
   showNoteLabels: boolean;
   showUpcoming: boolean;

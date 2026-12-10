@@ -13,7 +13,7 @@ const STORAGE_KEY = 'cadence_studio_projects_v1';
 const ACTIVE_ID_KEY = 'cadence_studio_active_project_v1';
 const SAMPLE_SEED_KEY = 'cadence_studio_sample_ct_seeded_v1';
 const DEFAULT_BLANK_MIGRATION_KEY = 'cadence_studio_blank_default_v1';
-const SAMPLE_CT_V5_MIGRATION_KEY = 'cadence_studio_sample_ct_v5';
+const SAMPLE_CT_V5_MIGRATION_KEY = 'cadence_studio_sample_ct_v6';
 
 export function makeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;

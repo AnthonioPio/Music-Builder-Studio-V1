@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   darkenHexColor,
   findSegmentForSongBeat,
@@ -12,6 +12,13 @@ import {
   songBeatToPlayableOffset,
 } from '../constants/audioCatalog';
 import type { Layer, ProjectData } from '../types/music';
+import {
+  getHandBoxWidth,
+  mapNotesToFretboardErgonomic,
+  type GuitarErgonomicContext,
+  type HandPositionMode,
+  type LockedFretEntry,
+} from '../utils/guitarErgonomics';
 import { getProjectViewMemory, setProjectViewMemory } from '../utils/viewMemory';
 import { SvgChevronDown, SvgLock, SvgMute, SvgVolume } from './Icons';
 
@@ -160,14 +167,6 @@ function buildFretGeometry(
   return { nutX, openWidth, fretLinesX, neckTop, neckBottom, stringYs };
 }
 
-interface PlacedFretNote {
-  stringIdx: number;
-  fret: number;
-  midi: number;
-  color: string;
-  layerId: string;
-}
-
 export const GuitarView: React.FC<GuitarViewProps> = ({
   project,
   activeLayerId,
@@ -200,6 +199,12 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
   const [voicingMode, setVoicingMode] = useState<VoicingMode>(
     () => savedMemory?.voicingMode ?? 'smart',
   );
+  const [positionMode, setPositionMode] = useState<HandPositionMode>(
+    () => savedMemory?.positionMode ?? 'ergonomic',
+  );
+  const [manualAnchorFret, setManualAnchorFret] = useState<number | null>(
+    () => savedMemory?.manualAnchorFret ?? null,
+  );
   const [selectedLayerId, setSelectedLayerId] = useState<string>(
     () => savedMemory?.selectedLayerId || activeLayerId || project.layers[0]?.id || '',
   );
@@ -218,6 +223,23 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
   const pointerDownRef = useRef<boolean>(false);
   const lastPluckedCellRef = useRef<string | null>(null);
   const lastManualClearTimerRef = useRef<number | null>(null);
+  const lockedStateRef = useRef<{
+    configKey: string;
+    prevOffset: number;
+    lastSoundingOffset: number;
+    anchorFret: number;
+    prevStringIndices: number[];
+    prevMidis: number[];
+    locks: Map<string, LockedFretEntry>;
+  }>({
+    configKey: '',
+    prevOffset: -Infinity,
+    lastSoundingOffset: -Infinity,
+    anchorFret: (savedMemory?.capo ?? 0) + 1,
+    prevStringIndices: [],
+    prevMidis: [],
+    locks: new Map(),
+  });
 
   useEffect(() => {
     if (!muteMenuOpen && !sectionsMenuOpen) return;
@@ -325,6 +347,8 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
       fretCount,
       userEditedFrets,
       voicingMode,
+      positionMode,
+      manualAnchorFret,
       selectedLayerId: effectiveLayerId,
       showNoteLabels,
       showUpcoming,
@@ -333,6 +357,8 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
     capo,
     effectiveLayerId,
     fretCount,
+    manualAnchorFret,
+    positionMode,
     project.id,
     showNoteLabels,
     showUpcoming,
@@ -457,8 +483,15 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
 
   // Active & upcoming notes at current beat
   const { activeNotes, upcomingNotes } = useMemo(() => {
-    const activeByMidi = new Map<number, { midi: number; color: string; layerId: string }>();
-    const upcomingByMidi = new Map<number, { midi: number; color: string; layerId: string }>();
+    type TimedMidiNote = {
+      id: string;
+      midi: number;
+      color: string;
+      layerId: string;
+      playableStart: number;
+    };
+    const activeByMidi = new Map<number, TimedMidiNote>();
+    const upcomingByMidi = new Map<number, TimedMidiNote>();
     const eps = 0.008;
     const lookAheadBeats = 0.85;
 
@@ -467,15 +500,29 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
         currentPlayableOffset >= n.playableStart - eps &&
         currentPlayableOffset < n.playableEnd
       ) {
-        if (!activeByMidi.has(n.midi)) {
-          activeByMidi.set(n.midi, { midi: n.midi, color: n.color, layerId: n.layerId });
+        const existing = activeByMidi.get(n.midi);
+        if (!existing || n.playableStart < existing.playableStart) {
+          activeByMidi.set(n.midi, {
+            id: n.id,
+            midi: n.midi,
+            color: n.color,
+            layerId: n.layerId,
+            playableStart: n.playableStart,
+          });
         }
       } else if (
         n.playableStart > currentPlayableOffset &&
         n.playableStart <= currentPlayableOffset + lookAheadBeats
       ) {
-        if (!upcomingByMidi.has(n.midi)) {
-          upcomingByMidi.set(n.midi, { midi: n.midi, color: n.color, layerId: n.layerId });
+        const existing = upcomingByMidi.get(n.midi);
+        if (!existing || n.playableStart < existing.playableStart) {
+          upcomingByMidi.set(n.midi, {
+            id: n.id,
+            midi: n.midi,
+            color: n.color,
+            layerId: n.layerId,
+            playableStart: n.playableStart,
+          });
         }
       }
     }
@@ -490,224 +537,141 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
     };
   }, [playableNotes, currentPlayableOffset]);
 
-  // Map MIDI notes to guitar fretboard positions
-  const mapNotesToFretboard = useCallback(
-    (
-      notes: Array<{ midi: number; color: string; layerId: string }>,
-    ): { placed: PlacedFretNote[]; outOfRangeMidis: number[] } => {
-      const placed: PlacedFretNote[] = [];
-      const outOfRangeMidis: number[] = [];
+  const lockConfigKey = `${project.id}|${tuningId}|${capo}|${fretCount}|${voicingMode}|${positionMode}|${manualAnchorFret ?? 'auto'}|${effectiveLayerId}`;
 
-      if (voicingMode === 'all') {
-        for (const note of notes) {
-          let found = false;
-          for (let s = 0; s < tuning.strings.length; s++) {
-            const fret = note.midi - tuning.strings[s];
-            if (fret >= capo && fret <= fretCount) {
-              placed.push({
-                stringIdx: s,
-                fret,
-                midi: note.midi,
-                color: note.color,
-                layerId: note.layerId,
-              });
-              found = true;
-            }
-          }
-          if (!found) outOfRangeMidis.push(note.midi);
-        }
-        return { placed, outOfRangeMidis };
-      }
+  const activePlacement = useMemo(() => {
+    const prev = lockedStateRef.current;
+    const offsetDelta = currentPlayableOffset - prev.prevOffset;
+    const isSameConfig = prev.configKey === lockConfigKey;
+    const isContinuous =
+      isSameConfig &&
+      offsetDelta >= -0.02 &&
+      (isPlaying || offsetDelta <= 0.75);
 
-      // Smart voicing: prefer positions nearest to the nut, keeping simultaneous notes within a 4-fret human hand span
-      const candidatesPerNote = notes.map((note) => {
-        const opts: Array<{ stringIdx: number; fret: number }> = [];
-        for (let s = 0; s < tuning.strings.length; s++) {
-          const fret = note.midi - tuning.strings[s];
-          if (fret >= capo && fret <= fretCount) {
-            opts.push({ stringIdx: s, fret });
-          }
-        }
-        // Prefer lowest fret (closest to nut) first
-        opts.sort((a, b) => a.fret - b.fret || b.stringIdx - a.stringIdx);
-        return { note, opts };
-      });
+    const restGapExceeded =
+      !isSameConfig ||
+      offsetDelta < -0.02 ||
+      offsetDelta > 2.5 ||
+      (prev.lastSoundingOffset > -Infinity &&
+        currentPlayableOffset - prev.lastSoundingOffset > 2.0);
 
-      const playableItems: typeof candidatesPerNote = [];
-      for (const item of candidatesPerNote) {
-        if (item.opts.length === 0) {
-          outOfRangeMidis.push(item.note.midi);
-        } else {
-          playableItems.push(item);
-        }
-      }
+    const context: GuitarErgonomicContext = {
+      anchorFret:
+        manualAnchorFret !== null
+          ? Math.max(capo + 1, Math.min(fretCount, manualAnchorFret))
+          : restGapExceeded
+            ? capo + 1
+            : prev.anchorFret,
+      prevStringIndices: restGapExceeded ? [] : prev.prevStringIndices,
+      prevMidis: restGapExceeded ? [] : prev.prevMidis,
+    };
 
-      if (playableItems.length === 0) {
-        return { placed, outOfRangeMidis };
-      }
+    return mapNotesToFretboardErgonomic(activeNotes, {
+      strings: tuning.strings,
+      capo,
+      fretCount,
+      voicingMode,
+      positionMode,
+      manualAnchorFret,
+      context,
+      lockedByNoteId: isContinuous ? prev.locks : undefined,
+    });
+  }, [
+    activeNotes,
+    capo,
+    currentPlayableOffset,
+    fretCount,
+    isPlaying,
+    lockConfigKey,
+    manualAnchorFret,
+    positionMode,
+    tuning.strings,
+    voicingMode,
+  ]);
 
-      // Most constrained notes first for fast pruning
-      playableItems.sort(
-        (a, b) => a.opts.length - b.opts.length || a.note.midi - b.note.midi,
-      );
+  useLayoutEffect(() => {
+    const prev = lockedStateRef.current;
+    const offsetDelta = currentPlayableOffset - prev.prevOffset;
+    const isSameConfig = prev.configKey === lockConfigKey;
+    const restGapExceeded =
+      !isSameConfig ||
+      offsetDelta < -0.02 ||
+      offsetDelta > 2.5 ||
+      (prev.lastSoundingOffset > -Infinity &&
+        currentPlayableOffset - prev.lastSoundingOffset > 2.0);
 
-      type Choice = {
-        note: (typeof playableItems)[number]['note'];
-        stringIdx: number;
-        fret: number;
-      };
-
-      const scoreChoices = (choices: Choice[]): number => {
-        let minFretted = Infinity;
-        let maxFretted = -Infinity;
-        let frettedCount = 0;
-        let frettedOffsetSum = 0;
-        let openCount = 0;
-
-        for (const c of choices) {
-          if (c.fret === capo) {
-            openCount += 1;
-          } else {
-            frettedCount += 1;
-            frettedOffsetSum += c.fret - capo;
-            if (c.fret < minFretted) minFretted = c.fret;
-            if (c.fret > maxFretted) maxFretted = c.fret;
-          }
-        }
-
-        const span = frettedCount > 1 ? maxFretted - minFretted : 0;
-        const maxOffset = frettedCount > 0 ? maxFretted - capo : 0;
-        const minOffset = frettedCount > 0 ? minFretted - capo : 0;
-        const spanPenalty = span > 3 ? (span - 3) * 4000 : span * 2;
-        const nutDistance =
-          maxOffset * 40 + minOffset * 16 + frettedOffsetSum * 4 - openCount * 6;
-        return spanPenalty + nutDistance;
-      };
-
-      // Phase A: Search First Position (capo .. capo + 4) first, then slide 4-fret windows upward only if notes cannot fit in First Position
-      let bestFullChoices: Choice[] = [];
-      let bestFullScore = Infinity;
-      let bestMaxFretFound = Infinity;
-
-      const firstPosStart = capo + 1;
-      const maxWindowStart = Math.max(firstPosStart, fretCount - 3);
-      for (let wStart = firstPosStart; wStart <= maxWindowStart; wStart++) {
-        // Strictly prefer First Position if a valid placement exists there; otherwise stop once past the lowest reachable max fret
-        if (bestFullChoices.length > 0 && (wStart === firstPosStart + 1 || wStart > bestMaxFretFound)) {
-          break;
-        }
-
-        const wEnd = wStart + 3;
-        const windowOpts = playableItems.map((item) =>
-          item.opts.filter((o) => o.fret === capo || (o.fret >= wStart && o.fret <= wEnd)),
-        );
-        if (windowOpts.some((opts) => opts.length === 0)) continue;
-
-        const used = new Set<number>();
-        const current: Choice[] = [];
-        let steps = 0;
-
-        const dfsWindow = (idx: number) => {
-          if (++steps > 1200) return;
-          if (idx === playableItems.length) {
-            const sc = scoreChoices(current);
-            if (sc < bestFullScore) {
-              bestFullScore = sc;
-              bestFullChoices = [...current];
-              bestMaxFretFound = current.reduce(
-                (mx, c) => (c.fret > mx ? c.fret : mx),
-                capo,
-              );
-            }
-            return;
-          }
-          const item = playableItems[idx];
-          for (const opt of windowOpts[idx]) {
-            if (used.has(opt.stringIdx)) continue;
-            used.add(opt.stringIdx);
-            current.push({ note: item.note, stringIdx: opt.stringIdx, fret: opt.fret });
-            dfsWindow(idx + 1);
-            current.pop();
-            used.delete(opt.stringIdx);
-          }
-        };
-
-        dfsWindow(0);
-      }
-
-      if (bestFullChoices.length > 0) {
-        for (const c of bestFullChoices) {
-          placed.push({
-            stringIdx: c.stringIdx,
-            fret: c.fret,
-            midi: c.note.midi,
-            color: c.note.color,
-            layerId: c.note.layerId,
-          });
-        }
-        return { placed, outOfRangeMidis };
-      }
-
-      // Phase B: Fallback when notes span wider than 4 frets or exceed available distinct strings
-      let bestPartialChoices: Choice[] = [];
-      let bestPartialRank = -Infinity;
-      const usedFallback = new Set<number>();
-      const curFallback: Choice[] = [];
-      let fallbackSteps = 0;
-
-      const dfsFallback = (idx: number) => {
-        if (++fallbackSteps > 1600) return;
-        if (curFallback.length + (playableItems.length - idx) < bestPartialChoices.length) {
-          return;
-        }
-        if (idx === playableItems.length) {
-          const rank = curFallback.length * 100000 - scoreChoices(curFallback);
-          if (rank > bestPartialRank) {
-            bestPartialRank = rank;
-            bestPartialChoices = [...curFallback];
-          }
-          return;
-        }
-        const item = playableItems[idx];
-        let placedAny = false;
-        for (const opt of item.opts) {
-          if (usedFallback.has(opt.stringIdx)) continue;
-          placedAny = true;
-          usedFallback.add(opt.stringIdx);
-          curFallback.push({ note: item.note, stringIdx: opt.stringIdx, fret: opt.fret });
-          dfsFallback(idx + 1);
-          curFallback.pop();
-          usedFallback.delete(opt.stringIdx);
-        }
-        if (!placedAny || playableItems.length > tuning.strings.length) {
-          dfsFallback(idx + 1);
-        }
-      };
-
-      dfsFallback(0);
-
-      for (const c of bestPartialChoices) {
-        placed.push({
-          stringIdx: c.stringIdx,
-          fret: c.fret,
-          midi: c.note.midi,
-          color: c.note.color,
-          layerId: c.note.layerId,
+    const nextLocks = new Map<string, LockedFretEntry>();
+    for (const p of activePlacement.placed) {
+      if (p.noteId) {
+        nextLocks.set(p.noteId, {
+          stringIdx: p.stringIdx,
+          fret: p.fret,
+          midi: p.midi,
         });
       }
+    }
 
-      return { placed, outOfRangeMidis };
-    },
-    [tuning.strings, capo, fretCount, voicingMode],
-  );
+    const hasSounding = activePlacement.placed.length > 0;
+    lockedStateRef.current = {
+      configKey: lockConfigKey,
+      prevOffset: currentPlayableOffset,
+      lastSoundingOffset: hasSounding
+        ? currentPlayableOffset
+        : restGapExceeded
+          ? -Infinity
+          : prev.lastSoundingOffset,
+      anchorFret: activePlacement.resolvedAnchorFret,
+      prevStringIndices: hasSounding
+        ? activePlacement.placed.map((p) => p.stringIdx)
+        : restGapExceeded
+          ? []
+          : prev.prevStringIndices,
+      prevMidis: hasSounding
+        ? activePlacement.placed.map((p) => p.midi)
+        : restGapExceeded
+          ? []
+          : prev.prevMidis,
+      locks: nextLocks,
+    };
+  }, [activePlacement, lockConfigKey, currentPlayableOffset]);
 
-  const activePlacement = useMemo(
-    () => mapNotesToFretboard(activeNotes),
-    [mapNotesToFretboard, activeNotes],
-  );
   const upcomingPlacement = useMemo(
-    () => (showUpcoming ? mapNotesToFretboard(upcomingNotes) : { placed: [], outOfRangeMidis: [] }),
-    [mapNotesToFretboard, upcomingNotes, showUpcoming],
+    () =>
+      showUpcoming
+        ? mapNotesToFretboardErgonomic(upcomingNotes, {
+            strings: tuning.strings,
+            capo,
+            fretCount,
+            voicingMode,
+            positionMode,
+            manualAnchorFret,
+            context: {
+              anchorFret: activePlacement.resolvedAnchorFret,
+              prevStringIndices: activePlacement.placed.map((p) => p.stringIdx),
+              prevMidis: activePlacement.placed.map((p) => p.midi),
+            },
+            contextOccupied: activePlacement.placed,
+          })
+        : {
+            placed: [],
+            outOfRangeMidis: [],
+            resolvedAnchorFret: activePlacement.resolvedAnchorFret,
+            minFretted: null,
+            maxFretted: null,
+            fretSpan: 0,
+          },
+    [
+      activePlacement.placed,
+      activePlacement.resolvedAnchorFret,
+      capo,
+      fretCount,
+      manualAnchorFret,
+      positionMode,
+      showUpcoming,
+      tuning.strings,
+      upcomingNotes,
+      voicingMode,
+    ],
   );
 
   const chordName = useMemo(() => {
@@ -770,6 +734,33 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
       const capoEndX = fretLinesX[Math.min(capo, fretCount)];
       ctx.fillStyle = 'rgba(7, 10, 15, 0.52)';
       ctx.fillRect(nutX - openWidth, neckTop, capoEndX - (nutX - openWidth), neckHeight);
+    }
+
+    // Active ergonomic hand-position zone highlight
+    if (voicingMode === 'smart' && positionMode === 'ergonomic') {
+      const boxStart = Math.max(
+        capo + 1,
+        Math.min(fretCount, activePlacement.resolvedAnchorFret),
+      );
+      const boxEnd = Math.min(
+        fretCount,
+        boxStart + getHandBoxWidth(boxStart - capo),
+      );
+      if (boxStart <= fretCount && boxEnd >= boxStart) {
+        const zoneLeft = fretLinesX[boxStart - 1];
+        const zoneRight = fretLinesX[boxEnd];
+        ctx.fillStyle =
+          manualAnchorFret !== null
+            ? 'rgba(245, 158, 11, 0.065)'
+            : 'rgba(56, 189, 248, 0.05)';
+        ctx.fillRect(zoneLeft, neckTop, zoneRight - zoneLeft, neckHeight);
+        ctx.fillStyle =
+          manualAnchorFret !== null
+            ? 'rgba(251, 191, 36, 0.48)'
+            : 'rgba(56, 189, 248, 0.42)';
+        ctx.fillRect(zoneLeft, neckTop, zoneRight - zoneLeft, 2);
+        ctx.fillRect(zoneLeft, neckBottom - 2, zoneRight - zoneLeft, 2);
+      }
     }
 
     // Pearl Inlay Dots
@@ -849,8 +840,11 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
       activeStringColors.set(mp.stringIdx, '#FBBF24');
     }
 
-    // Draw Strings & Tuning Labels
+    // Draw Strings & Tuning Labels (pitch-derived gauge & winding for custom/reversed tunings)
     const stringCount = tuning.strings.length;
+    const minStringPitch = Math.min(...tuning.strings);
+    const maxStringPitch = Math.max(...tuning.strings);
+    const pitchRange = Math.max(1, maxStringPitch - minStringPitch);
     for (let s = 0; s < stringCount; s++) {
       const y = stringYs[s];
       const openMidi = tuning.strings[s] + capo;
@@ -863,7 +857,8 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
       ctx.textBaseline = 'middle';
       ctx.fillText(openName, nutX - openWidth - 8, y);
 
-      const thickness = 1.1 + (s / Math.max(1, stringCount - 1)) * 2.1;
+      const normalizedBass = (maxStringPitch - tuning.strings[s]) / pitchRange;
+      const thickness = 1.1 + normalizedBass * 2.1;
       const glowColor = activeStringColors.get(s);
 
       if (glowColor) {
@@ -888,7 +883,7 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
       // Main string wire (plain treble vs wound bronze bass)
       ctx.strokeStyle = glowColor
         ? '#F8FAFC'
-        : s >= Math.floor(stringCount / 2)
+        : normalizedBass >= 0.5
           ? '#D6B88A'
           : '#CBD5E1';
       ctx.lineWidth = thickness;
@@ -997,7 +992,11 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
     tuning,
     capo,
     fretCount,
+    voicingMode,
+    positionMode,
+    manualAnchorFret,
     activePlacement.placed,
+    activePlacement.resolvedAnchorFret,
     upcomingPlacement.placed,
     manualActivePlucks,
     showNoteLabels,
@@ -1175,6 +1174,49 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
               <option value="all" className="bg-[#131722]">All Positions</option>
             </select>
           </label>
+
+          {voicingMode === 'smart' && (
+            <>
+              <label className="flex items-center gap-1.5 bg-[#0B0E14] border border-white/[0.08] rounded-lg px-2 h-8 text-xs text-slate-200">
+                <span className="text-[11px] text-slate-400">Position</span>
+                <select
+                  value={positionMode}
+                  onChange={(e) => setPositionMode(e.target.value as HandPositionMode)}
+                  aria-label="Hand position mode"
+                  className="bg-transparent text-xs text-slate-100 focus:outline-none cursor-pointer"
+                >
+                  <option value="ergonomic" className="bg-[#131722]">Auto / Ergonomic</option>
+                  <option value="full" className="bg-[#131722]">Full Neck / Open</option>
+                </select>
+              </label>
+
+              {positionMode === 'ergonomic' && (
+                <label className="flex items-center gap-1.5 bg-[#0B0E14] border border-white/[0.08] rounded-lg px-2 h-8 text-xs text-slate-200">
+                  <span className="text-[11px] text-slate-400">Anchor</span>
+                  <select
+                    value={manualAnchorFret === null ? '' : String(manualAnchorFret)}
+                    onChange={(e) =>
+                      setManualAnchorFret(e.target.value === '' ? null : Number(e.target.value))
+                    }
+                    aria-label="Hand anchor fret"
+                    className="bg-transparent text-xs font-mono-tabular text-slate-100 focus:outline-none cursor-pointer"
+                  >
+                    <option value="" className="bg-[#131722]">
+                      Auto (F{activePlacement.resolvedAnchorFret})
+                    </option>
+                    {Array.from(
+                      { length: Math.max(1, Math.min(15, fretCount) - capo) },
+                      (_, idx) => capo + 1 + idx,
+                    ).map((f) => (
+                      <option key={f} value={String(f)} className="bg-[#131722]">
+                        Fret {f}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </>
+          )}
 
           <label className="flex items-center gap-1.5 bg-[#0B0E14] border border-white/[0.08] rounded-lg px-2 h-8 text-xs text-slate-200">
             <span className="text-[11px] text-slate-400">Layer</span>
@@ -1476,7 +1518,7 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
       </div>
 
       {/* Live Chord & Fretboard Status Strip */}
-      <div className="shrink-0 bg-[#0E121B] border-b border-white/[0.07] px-2.5 sm:px-4 py-1.5 sm:py-2 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 text-xs">
+      <div className="shrink-0 bg-[#0E121B] border-b border-white/[0.07] px-2.5 sm:px-4 py-1.5 sm:py-2 flex flex-col items-start gap-1.5 text-xs">
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <div className="flex items-center gap-2">
             <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
@@ -1493,6 +1535,25 @@ export const GuitarView: React.FC<GuitarViewProps> = ({
             </span>
           )}
         </div>
+
+        {voicingMode === 'smart' && (
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
+              Hand Pos
+            </span>
+            <span className="px-2 py-0.5 rounded bg-[#131722] border border-white/[0.1] font-mono-tabular text-sky-300">
+              {positionMode === 'full'
+                ? 'Full Neck / Open'
+                : `Anchor F${activePlacement.resolvedAnchorFret} (${activePlacement.resolvedAnchorFret}–${Math.min(
+                    fretCount,
+                    activePlacement.resolvedAnchorFret +
+                      getHandBoxWidth(activePlacement.resolvedAnchorFret - capo),
+                  )})${manualAnchorFret !== null ? ' · Pinned' : ''}${
+                    activePlacement.fretSpan > 0 ? ` · Span ${activePlacement.fretSpan}` : ''
+                  }`}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Interactive Fretboard Stage */}

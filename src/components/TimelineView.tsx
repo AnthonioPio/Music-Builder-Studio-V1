@@ -1161,6 +1161,17 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
         }
       }
 
+      if (!mod && !e.altKey && !e.shiftKey && /^[1-9]$/.test(e.key)) {
+        if (document.querySelector('[aria-modal="true"]')) return;
+        const targetLayer = layers[Number(e.key) - 1];
+        if (targetLayer) {
+          e.preventDefault();
+          onSelectActiveLayer(targetLayer.id);
+          setLayerMenuOpen(false);
+        }
+        return;
+      }
+
       if (!mod && !e.altKey) {
         if (key === 'd') handleChangeTool('draw');
         else if (key === 'c') handleChangeTool('chord');
@@ -1185,7 +1196,9 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     handleSelectAll,
     handleTransposeOctave,
     handleZoom,
+    layers,
     onRedo,
+    onSelectActiveLayer,
     onToggleFollowPlayhead,
     onTogglePlayStop,
     onUndo,
@@ -2705,7 +2718,10 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
     setScrollY(clamped.y);
   };
 
-  const activeLayer = layers.find((l) => l.id === activeLayerId) ?? layers[0];
+  const activeLayerIndex = layers.findIndex((l) => l.id === activeLayerId);
+  const activeLayer = (activeLayerIndex >= 0 ? layers[activeLayerIndex] : layers[0]) ?? undefined;
+  const activeLayerShortcut =
+    activeLayerIndex >= 0 && activeLayerIndex < 9 ? activeLayerIndex + 1 : null;
 
   return (
     <div className="flex-1 min-h-0 flex overflow-hidden relative bg-[#0B0E14]">
@@ -2744,8 +2760,8 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                   onClick={() => setLayerMenuOpen((o) => !o)}
                   title={
                     activeLayer.muted
-                      ? 'Select active layer (Currently Muted)'
-                      : 'Select active layer'
+                      ? `Select active layer (Currently Muted)${activeLayerShortcut ? ` · Key ${activeLayerShortcut}` : ''}`
+                      : `Select active layer${activeLayerShortcut ? ` · Key ${activeLayerShortcut}` : ''} · Press 1–9 to switch layers 1–9`
                   }
                   className={`h-8 sm:h-9 px-2.5 rounded-lg border text-xs flex items-center gap-2 cursor-pointer transition-colors ${
                     layerMenuOpen
@@ -2755,6 +2771,11 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                         : 'bg-[#0B0E14] border-white/[0.1] text-slate-200 hover:border-white/25'
                   }`}
                 >
+                  {activeLayerShortcut !== null && (
+                    <span className="w-4 h-4 rounded-[3px] bg-white/[0.07] border border-white/[0.12] text-[10px] font-mono-tabular font-semibold text-slate-300 flex items-center justify-center shrink-0">
+                      {activeLayerShortcut}
+                    </span>
+                  )}
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
                     style={{
@@ -2791,11 +2812,12 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                     className="absolute left-0 top-full mt-1.5 w-[304px] max-w-[calc(100vw-16px)] sm:w-[324px] rounded-xl bg-[#131722] border border-white/[0.14] shadow-2xl p-1.5 z-50 space-y-1"
                   >
                     <div className="px-2 py-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                      <span>Active Layer</span>
+                      <span>Active Layer (Keys 1–9)</span>
                       <span>Hide / Mute / Lock</span>
                     </div>
                     <div className="max-h-[min(260px,50dvh)] overflow-y-auto studio-scroll space-y-1">
-                      {layers.map((layer) => {
+                      {layers.map((layer, layerIndex) => {
+                        const shortcutKey = layerIndex < 9 ? layerIndex + 1 : null;
                         const isSelected = layer.id === activeLayerId;
                         const isLocked = Boolean(layer.locked);
                         const isHidden = Boolean(layer.hidden);
@@ -2822,8 +2844,26 @@ export const TimelineView: React.FC<TimelineViewProps> = ({
                                 onSelectActiveLayer(layer.id);
                                 setLayerMenuOpen(false);
                               }}
+                              title={
+                                shortcutKey !== null
+                                  ? `Select ${layer.name} (Shortcut: ${shortcutKey})`
+                                  : `Select ${layer.name} (No keyboard shortcut)`
+                              }
                               className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer py-0.5"
                             >
+                              {shortcutKey !== null ? (
+                                <span
+                                  className={`w-5 h-5 rounded-[4px] border text-[10px] font-mono-tabular font-semibold flex items-center justify-center shrink-0 ${
+                                    isSelected
+                                      ? 'bg-amber-400/20 border-amber-300/50 text-amber-200'
+                                      : 'bg-[#0B0E14] border-white/[0.12] text-slate-400'
+                                  }`}
+                                >
+                                  {shortcutKey}
+                                </span>
+                              ) : (
+                                <span className="w-5 shrink-0" aria-hidden="true" />
+                              )}
                               <span
                                 className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                                   isSelected ? 'ring-2 ring-amber-300/70 ring-offset-1 ring-offset-[#131722]' : ''
